@@ -63,7 +63,8 @@ class LocalCTCProvider(TranscriptionProvider):
             import torch
         except (ImportError, OSError) as exc:
             raise TranscriptionError(
-                "Local ASR dependencies could not be loaded. Follow the setup in README.md"
+                "Local ASR dependencies could not be loaded. Follow the setup in README.md",
+                code="dependencies_unavailable",
             ) from exc
 
         try:
@@ -126,7 +127,7 @@ class LocalCTCProvider(TranscriptionProvider):
             logger.warning("Local ASR device cleanup failed", exc_info=True)
         if device == "mps":
             error += ". Retry the full request with STT_DEVICE=cpu"
-        raise TranscriptionError(error)
+        raise TranscriptionError(error, code="model_unavailable" if stage == "loading" else "inference_failed")
 
     def _load_model(self, device: Device) -> _LoadedModel:
         try:

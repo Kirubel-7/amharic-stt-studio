@@ -22,7 +22,9 @@ class GeminiProvider(TranscriptionProvider):
         api_key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
 
         if not api_key:
-            raise TranscriptionError("Set GEMINI_API_KEY or GOOGLE_API_KEY to use Gemini")
+            raise TranscriptionError(
+                "Set GEMINI_API_KEY or GOOGLE_API_KEY to use Gemini", code="missing_credentials"
+            )
 
         self.client = genai.Client(
             api_key=api_key,
@@ -82,7 +84,10 @@ class GeminiProvider(TranscriptionProvider):
                 output_tokens=usage.total_output_tokens if usage else None,
             )
         except APIError as exc:
-            raise TranscriptionError(f"Gemini API request failed (HTTP {exc.code})") from None
+            raise TranscriptionError(
+                f"Gemini API request failed (HTTP {exc.code})",
+                code="upstream_error", upstream_status=exc.code,
+            ) from None
         except TranscriptionError:
             raise
         except Exception as exc:
