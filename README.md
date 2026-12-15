@@ -26,10 +26,10 @@ Open the local URL printed by Vite. The development proxy forwards
 connection after restarting the backend. Keep both servers bound to loopback.
 
 Projects created in the browser are session drafts and disappear on reload.
-Prepare retains the active draft's media when you switch tasks. Segment,
-Transcribe & Review, Export, and provider settings are still placeholders.
+Prepare and Segment retain the active draft's media and edits when you switch
+tasks. Transcribe & Review, Export, and provider settings are still placeholders.
 
-From `frontend`, run `npm run typecheck`, `npm run lint`, and
+From `frontend`, run `npm run test`, `npm run typecheck`, `npm run lint`, and
 `npm run build` to verify changes.
 
 ## Media preparation
@@ -83,6 +83,34 @@ The loopback API uses the following contracts. Vite adds the `/api` prefix.
 | `POST /media/{id}/convert/{output}` | Prepare `speech` or convert to `wav`, `mp3`, `m4a`, or `flac` |
 | `GET /media/{id}/playback` | Stream a preview with byte-range support |
 | `GET /media/{id}/download/{output}` | Download prepared or converted audio |
+| `GET /media/{id}/waveform` | Get compact waveform peaks from the prepared speech WAV |
+
+## Segment a recording
+
+Open Segment after preparing a project recording. Click the waveform or its
+time ruler to seek. Use the playback toolbar to play, skip five seconds, change
+speed, expand the source video, or zoom around the playhead. Split at Playhead
+adds a boundary inside the current segment.
+
+Turn on **Select Ranges** and drag in the waveform to add one or more ranges.
+Overlapping or adjacent selections are combined. Add a range by time or edit
+its bounds in the selection controls. Selecting a row exposes its segment
+bounds. When you move a shared boundary, both neighboring segments update.
+Time fields accept seconds or `HH:MM:SS.mmm`.
+
+**Keep Selected** includes the selected ranges and excludes everything outside
+them. **Exclude Selected** excludes those ranges and preserves the status of
+the rest of the recording. Restore individual segments, use Keep All, or undo
+and redo edits. The recording and prepared WAV stay intact.
+
+Segments and selections belong to the current draft and media ID. Importing a
+replacement starts with one included segment on the new timeline. This state
+lasts for the browser session. Exclusion marks are used for editing decisions;
+playback continues on the original timeline so excluded passages can be reviewed.
+
+The backend scans the prepared WAV in blocks, caches 20 ms peak pairs, and
+serves those peaks to the browser. The waveform draws the visible area and
+uses the original media preview as its playback clock.
 
 ## Install on Windows x64
 
