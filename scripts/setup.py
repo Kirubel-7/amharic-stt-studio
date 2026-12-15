@@ -167,7 +167,7 @@ def main():
     run("Frontend tests", NPM, "test", cwd=FRONT)
     run("Frontend build", NPM, "run", "build", cwd=FRONT)
     print("PASS: prerequisites, Python packages, pip check, frontend dependencies, tests and build.")
-    print("No model inference or live provider checks. See README.md for manual launch.")
+    print("No model inference or live provider checks. See README.md to start Studio.")
 
 
 if __name__ == "__main__":

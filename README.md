@@ -15,34 +15,27 @@ The internal alpha targets Windows 11 x64, Apple Silicon macOS and Ubuntu
 Install native Python 3.12, Node.js 22.12+ with npm 10+, FFmpeg and FFprobe.
 See [platform setup](docs/SETUP.md) for prerequisites and troubleshooting.
 
-From the repository root, run setup and start the backend in one terminal.
+From the repository root, run setup once. Use the second command whenever
+you want to start Studio.
 
 **Windows PowerShell**
 
 ```powershell
 .\scripts\setup.ps1
-cd backend
-.\.venv312\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+.\scripts\start.ps1
 ```
 
 **macOS or Ubuntu**
 
 ```sh
 sh scripts/setup.sh
-cd backend
-.venv312/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+sh scripts/start.sh
 ```
 
-In a second terminal at the repository root, start the frontend.
-
-```sh
-cd frontend
-npm run dev -- --host 127.0.0.1
-```
-
-Open the local URL printed by Vite. Create a project and import a short
-recording in **Prepare**. The first local transcription may download large
-model files.
+Open the **Studio ready** URL (normally http://127.0.0.1:5173). Create a
+project and import a short recording in **Prepare**. The first local
+transcription may download large model files. Press Ctrl+C in the terminal
+to stop both services.
 
 ## Alpha limitations
 

@@ -84,14 +84,99 @@ clip and monitor resource use. Do not change existing services or firewall rules
   node_modules across platforms calls for a fresh `npm ci` inside frontend.
   For additional frontend checks use `npm run lint`.
 
-## Manual launch and remote access
+## Start and stop Studio
 
-Follow the [two-terminal launch instructions](../README.md#get-started).
-Use one backend process. Check http://127.0.0.1:8000/health for a status
-of ok and use Settings to recheck the browser connection. If ports are
-occupied, check existing services first. Vite proxies to port 8000.
+Run `.\scripts\start.ps1` in PowerShell or `sh scripts/start.sh` on macOS
+and Ubuntu. You can also give the full path to the script from another
+directory. No environment activation or browser is required. The launcher
+checks the existing installation and ports without installing packages.
 
-For private VPS testing, start both servers on the remote loopback interface.
+It starts one Uvicorn worker without reload, checks `/health`, then starts
+Vite and verifies both the app page and `/api/health`. Wait for **Studio
+ready** before opening the printed URL. Both services log to the same
+terminal. Leave it open and press Ctrl+C once to stop both. Allow a few
+seconds for cleanup. If a service exits, the launcher stops the other one.
+
+### Hosts and ports
+
+Command-line options take precedence over environment variables, followed
+by the defaults. Each setting is independent.
+
+| PowerShell | macOS / Linux | Environment | Default |
+| --- | --- | --- | --- |
+| `-BackendHost` | `--backend-host` | `STT_BACKEND_HOST` | `127.0.0.1` |
+| `-BackendPort` | `--backend-port` | `STT_BACKEND_PORT` | `8000` |
+| `-FrontendHost` | `--frontend-host` | `STT_FRONTEND_HOST` | `127.0.0.1` |
+| `-FrontendPort` | `--frontend-port` | `STT_FRONTEND_PORT` | `5173` |
+
+For example, to use ports 8001 and 3000, run the command for your platform.
+
+```powershell
+.\scripts\start.ps1 -BackendHost 127.0.0.1 -BackendPort 8001 -FrontendHost 127.0.0.1 -FrontendPort 3000
+```
+
+```sh
+sh scripts/start.sh --backend-host 127.0.0.1 --backend-port 8001 --frontend-host 127.0.0.1 --frontend-port 3000
+```
+
+To reuse these ports for the terminal session, set
+`$env:STT_BACKEND_PORT = "8001"` and `$env:STT_FRONTEND_PORT = "3000"`
+in PowerShell or `export STT_BACKEND_PORT=8001 STT_FRONTEND_PORT=3000`
+in your shell. Then launch normally.
+
+Use distinct ports from 1 to 65535. Hosts accept local IPv4 or IPv6 addresses
+without brackets, or `localhost` (mapped to 127.0.0.1). The launcher gives
+Vite a single backend target for health, media and transcription requests.
+For wildcard binds, probes and proxy connections use 127.0.0.1 for
+`0.0.0.0` and ::1 for `::`.
+
+**Non-loopback binds can expose unauthenticated services.** The launcher
+warns before starting. Media and transcription still enforce local clients,
+hosts and origins. Use 127.0.0.1 or ::1 for the complete workflow. Direct
+LAN requests may return 403. Keep private VPS access behind an SSH tunnel.
+
+### Startup troubleshooting
+
+- If a port is busy, leave the existing service alone and choose another
+  port using the options above. Vite cannot silently switch ports.
+- If the interpreter, packages or tools are missing, check PATH and rerun
+  the platform setup script. Use verification mode to diagnose an existing
+  installation without replacing dependencies.
+- If readiness fails, inspect the first service error in the terminal.
+  Check the backend's `/health` and the frontend's `/api/health` on your
+  chosen ports. Both should return `{"status":"ok"}`. Each startup stage
+  has a 45-second readiness timeout. No model loading is required.
+- To run the launcher tests from the repository root, use the virtual
+  environment's Python with `-m unittest discover -s scripts`.
+
+### Manual development commands
+
+For separate logs, open two terminals in the repository root. In the first,
+use the backend command for your platform.
+
+```powershell
+cd backend
+.\.venv312\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1
+```
+
+```sh
+cd backend
+.venv312/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1
+```
+
+In the second terminal, start Vite with the default backend target.
+
+```sh
+cd frontend
+npm run dev -- --host 127.0.0.1 --port 5173 --strictPort
+```
+
+Stop each manual process with Ctrl+C. For custom backend ports use the
+launcher, which supplies the matching proxy configuration.
+
+### Private VPS testing
+
+Run `sh scripts/start.sh` on the server with the default loopback hosts.
 From your workstation forward Vite through an existing authorized SSH account.
 
 ```sh
@@ -109,11 +194,12 @@ The first SaarAI or Hohe request may download missing files to the user's
 Hugging Face cache. Keep the same account and cache configuration for reuse.
 After caching, set `HF_HUB_OFFLINE=1` to test offline operation. Device
 selection tries CUDA, MPS and then CPU. Set `STT_DEVICE` to cpu, cuda,
-mps or auto in the backend terminal before launch. Detection alone cannot
+mps or auto in the launcher terminal before launch. Detection alone cannot
 verify inference. Test a short prepared segment and inspect its text.
 
 Each Gemini user should create a personal [AI Studio key](https://aistudio.google.com/apikey).
-Set it in the backend terminal **before** starting Uvicorn. Never put it
+Set it in the launcher terminal **before** starting Studio. The backend
+inherits the key. Never put it
 in frontend variables, source files, shell history or shared logs.
 The backend also accepts GOOGLE_API_KEY. No key is needed for local providers.
 
