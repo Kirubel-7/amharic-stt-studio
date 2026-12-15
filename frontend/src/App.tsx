@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import type { FormEvent } from 'react'
+import type { FormEvent, ReactNode } from 'react'
 import { Link, NavLink, Navigate, Route, Routes, useNavigate } from 'react-router'
 import {
   ArrowDownToLine, ArrowRight, AudioLines, ChevronRight, FileAudio,
@@ -7,12 +7,15 @@ import {
 } from 'lucide-react'
 import { healthLabel, useBackendHealth } from './health'
 import type { Health } from './health'
+import { formatDuration } from './media'
+import type { Media, Preparation } from './media'
+import { Prepare } from './Prepare'
 import { Badge, Button, Dialog, EmptyState, Input, Progress } from './ui'
 
 type Project = { id: string; title: string; createdAt: Date }
 
 const steps = [
-  { path: 'prepare', label: 'Prepare', title: 'Prepare Media', icon: FileAudio, description: 'Media import, conversion, and preview will be available here.' },
+  { path: 'prepare', label: 'Prepare', title: 'Prepare Media', icon: FileAudio },
   { path: 'segment', label: 'Segment', title: 'Segment Audio', icon: Scissors, description: 'Audio playback and segment boundaries will be available here.' },
   { path: 'review', label: 'Transcribe & Review', title: 'Transcribe & Review', icon: ListChecks, description: 'Provider selection and transcript review will be available here.' },
   { path: 'export', label: 'Export', title: 'Export', icon: ArrowDownToLine, description: 'Transcript preview and file export will be available here.' },
@@ -31,9 +34,17 @@ function HealthBadge({ health }: { health: Health }) {
 export function App() {
   const [projects, setProjects] = useState<Project[]>([])
   const [activeId, setActiveId] = useState<string>()
+  const [preparations, setPreparations] = useState<Record<string, Preparation>>({})
   const active = projects.find((project) => project.id === activeId)
   const { health, retry } = useBackendHealth()
   const navigate = useNavigate()
+
+  function updatePreparation(key: string, changes: Partial<Preparation>) {
+    setPreparations((previous) => ({
+      ...previous,
+      [key]: { ...previous[key], ...changes },
+    }))
+  }
 
   function openProject(project: Project) {
     setActiveId(project.id)
@@ -68,10 +79,16 @@ export function App() {
       </header>
       <Routes>
         <Route path="/" element={<Navigate to="/projects" replace />} />
-        <Route path="/projects" element={<Projects projects={projects} activeId={activeId} onCreate={createProject} onOpen={openProject} />} />
+        <Route path="/projects" element={<Projects projects={projects} activeId={activeId} preparations={preparations} onCreate={createProject} onOpen={openProject} />} />
         <Route path="/workspace" element={<Navigate to="/workspace/prepare" replace />} />
         {steps.map((step) => (
-          <Route key={step.path} path={`/workspace/${step.path}`} element={<Workspace active={active} step={step} />} />
+          <Route key={step.path} path={`/workspace/${step.path}`} element={
+            <Workspace active={active} step={step} media={activeId ? preparations[activeId]?.media : undefined}>
+              {step.path === 'prepare'
+                ? <Prepare activeId={activeId} preparations={preparations} update={updatePreparation} />
+                : undefined}
+            </Workspace>
+          } />
         ))}
         <Route path="/settings" element={<Settings health={health} retry={retry} />} />
         <Route path="*" element={<Navigate to="/projects" replace />} />
@@ -80,9 +97,10 @@ export function App() {
   )
 }
 
-function Projects({ projects, activeId, onCreate, onOpen }: {
+function Projects({ projects, activeId, preparations, onCreate, onOpen }: {
   projects: Project[]
   activeId?: string
+  preparations: Record<string, Preparation>
   onCreate: (title: string) => void
   onOpen: (project: Project) => void
 }) {
@@ -123,7 +141,7 @@ function Projects({ projects, activeId, onCreate, onOpen }: {
             {filtered.map((project) => (
               <tr key={project.id}>
                 <th scope="row" className="project-name" dir="auto">{project.title}</th>
-                <td>—</td>
+                <td>{preparations[project.id]?.media ? formatDuration(preparations[project.id].media!.duration_seconds) : '—'}</td>
                 <td><div className="table-progress">Not started <Progress value={0} label="Review progress" /></div></td>
                 <td>{project.createdAt.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}</td>
                 <td><Button onClick={() => onOpen(project)}>{activeId === project.id ? 'Resume' : 'Open'}<ArrowRight size={14} /></Button></td>
@@ -158,13 +176,18 @@ function Projects({ projects, activeId, onCreate, onOpen }: {
   )
 }
 
-function Workspace({ active, step }: { active?: Project; step: (typeof steps)[number] }) {
+function Workspace({ active, step, media, children }: {
+  active?: Project; step: (typeof steps)[number]; media?: Media; children?: ReactNode
+}) {
   const Icon = step.icon
   return (
     <>
       <div className="workspace-bar">
         <div className="workspace-inner">
-          <div className="workspace-name"><FolderOpen size={16} /><span dir="auto">{active?.title ?? 'No active project'}</span></div>
+          <div className="workspace-name">
+            <FolderOpen size={16} /><span dir="auto">{active?.title ?? 'No active project'}</span>
+            {media && <span className="media-duration">{formatDuration(media.duration_seconds)}</span>}
+          </div>
           <nav aria-label="Workspace tasks" className="task-nav">
             {steps.map(({ path, label, icon: TaskIcon }, index) => (
               <span key={path} className="task-item">
@@ -175,12 +198,12 @@ function Workspace({ active, step }: { active?: Project; step: (typeof steps)[nu
           </nav>
         </div>
       </div>
-      <main id="main" tabIndex={-1} className="content">
+      {children ?? <main id="main" tabIndex={-1} className="content">
         <div className="page-heading"><div><h1>{step.title}</h1><p>{active ? 'Project workspace' : 'Open a project from Projects to associate it with this workspace.'}</p></div></div>
         <section className="panel">
-          <EmptyState icon={<Icon size={25} />} title={`${step.label} tools`} description={step.description} />
+          <EmptyState icon={<Icon size={25} />} title={`${step.label} tools`} description={step.description ?? 'Import a recording to prepare it for the workspace.'} />
         </section>
-      </main>
+      </main>}
     </>
   )
 }

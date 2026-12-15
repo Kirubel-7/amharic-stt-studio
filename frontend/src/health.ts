@@ -8,6 +8,17 @@ export const healthLabel: Record<Health, string> = {
   offline: 'Backend unavailable',
 }
 
+export async function backendIsOnline(signal: AbortSignal): Promise<boolean> {
+  try {
+    const response = await fetch('/api/health', { signal, cache: 'no-store' })
+    if (!response.ok) return false
+    const body: unknown = await response.json()
+    return typeof body === 'object' && body !== null && 'status' in body && body.status === 'ok'
+  } catch {
+    return false
+  }
+}
+
 export function useBackendHealth() {
   const [attempt, setAttempt] = useState(0)
   const [result, setResult] = useState<{ attempt: number; health: Health }>()
@@ -18,19 +29,9 @@ export function useBackendHealth() {
     const timeout = window.setTimeout(() => controller.abort(), 3500)
     let current = true
     async function check() {
-      let health: Health
-      try {
-        const response = await fetch('/api/health', { signal: controller.signal, cache: 'no-store' })
-        if (!response.ok) throw new Error('Health check failed')
-        const body: unknown = await response.json()
-        health = typeof body === 'object' && body !== null && 'status' in body && body.status === 'ok'
-          ? 'online' : 'offline'
-      } catch {
-        health = 'offline'
-      } finally {
-        window.clearTimeout(timeout)
-      }
-      if (current) setResult({ attempt, health })
+      const online = await backendIsOnline(controller.signal)
+      window.clearTimeout(timeout)
+      if (current) setResult({ attempt, health: online ? 'online' : 'offline' })
     }
     void check()
     return () => {

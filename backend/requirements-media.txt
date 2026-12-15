@@ -1,0 +1,2 @@
+# Optional for YouTube imports. Local uploads only need FFmpeg and FFprobe.
+yt-dlp[default]==2026.12.12

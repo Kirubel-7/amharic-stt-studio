@@ -21,17 +21,68 @@ npm ci
 npm run dev
 ```
 
-Open the local URL printed by Vite. The development proxy connects
-`/api/health` to FastAPI's `/health`. Open Settings to check the connection
-again after restarting the backend. Projects and workspace navigation work
-while the backend is unavailable.
+Open the local URL printed by Vite. The development proxy forwards
+`/api/health` and `/api/media/*` to FastAPI. Open Settings to recheck the
+connection after restarting the backend. Keep both servers bound to loopback.
 
 Projects created in the browser are session drafts and disappear on reload.
-Prepare, Segment, Transcribe & Review, and Export are navigation placeholders.
-The frontend reads backend health and leaves provider configuration to the backend.
+Prepare retains the active draft's media when you switch tasks. Segment,
+Transcribe & Review, Export, and provider settings are still placeholders.
 
 From `frontend`, run `npm run typecheck`, `npm run lint`, and
 `npm run build` to verify changes.
+
+## Media preparation
+
+On Windows x86-64, use an [FFmpeg Windows build](https://ffmpeg.org/download.html#build-windows)
+and make its `bin` directory available on `PATH`. On macOS Apple Silicon,
+use a native FFmpeg build such as [Homebrew's FFmpeg formula](https://formulae.brew.sh/formula/ffmpeg).
+Check that both tools are available in the terminal that starts FastAPI.
+The build needs AAC, H.264 (`libx264`), and MP3 (`libmp3lame`) encoding
+for previews and conversion.
+
+```sh
+ffmpeg -version
+ffprobe -version
+```
+
+Local uploads work with FFmpeg and FFprobe alone. For authorized YouTube
+imports, install the optional requirements from `backend` in the activated
+Python environment and make Node.js available on `PATH`.
+
+```sh
+python -m pip install -r requirements-media.txt
+python -m yt_dlp --version
+```
+
+Prepare accepts WAV, MP3, M4A, AAC, FLAC, OGG, MP4, MKV, WebM, and MOV.
+FFprobe validates the actual container and streams. A project import prepares
+a 16 kHz mono PCM WAV from the first audio track, preserving the source-relative
+offset and duration. The preview uses the untouched original when its format
+is browser-compatible and a separate playback file otherwise.
+
+Open Prepare without a project or enable **Standalone converter mode** to
+extract WAV, MP3, M4A, or FLAC. YouTube import accepts individual HTTPS video
+links and requires confirmation that you are authorized to download. It uses
+a single combined audio/video stream when offered. Playlist, livestream, and
+sign-in workflows are outside this phase. [yt-dlp documentation](https://github.com/yt-dlp/yt-dlp#usage-and-options)
+
+Imports are limited to 1 GiB and four hours. Successful imports and outputs
+remain in the ignored `data/media/` directory under generated IDs, even
+after the browser draft ends. Failed work is cleaned up, and the backend
+checks for abandoned staging folders at startup. Keep completed media you
+need before manually cleaning up the storage directory.
+
+The loopback API uses the following contracts. Vite adds the `/api` prefix.
+
+| Method and path | Result |
+| --- | --- |
+| `POST /media/upload?filename=…` | Import an `application/octet-stream` file and return metadata |
+| `POST /media/youtube` | Import a single video from JSON fields `url` and `authorized` |
+| `GET /media/{id}` | Inspect media metadata and streams |
+| `POST /media/{id}/convert/{output}` | Prepare `speech` or convert to `wav`, `mp3`, `m4a`, or `flac` |
+| `GET /media/{id}/playback` | Stream a preview with byte-range support |
+| `GET /media/{id}/download/{output}` | Download prepared or converted audio |
 
 ## Install on Windows x64
 
