@@ -1,0 +1,125 @@
+# How Amharic STT Studio works
+
+React keeps the active project in memory. Vite proxies browser requests to one
+FastAPI process on loopback. The backend owns the files and inference work.
+There is no project database. Reloading clears the draft, including transcripts.
+
+## Media preparation
+
+Prepare accepts WAV, MP3, M4A, AAC, FLAC, OGG, MP4, MKV, WebM, and MOV.
+FFprobe validates the actual container and streams. A project import prepares
+a 16 kHz mono PCM WAV from the first audio track, preserving the source-relative
+offset and duration. The preview uses the untouched original when its format
+is browser-compatible and a separate playback file otherwise.
+
+Open Prepare without a project or enable **Standalone converter mode** to
+extract WAV, MP3, M4A, or FLAC. YouTube import accepts individual HTTPS video
+links and requires confirmation that you are authorized to download. It uses
+a single combined audio/video stream when offered. Playlist, livestream, and
+sign-in workflows are outside this phase. [yt-dlp documentation](https://github.com/yt-dlp/yt-dlp#usage-and-options)
+
+Imports are limited to 1 GiB and four hours. Successful imports and outputs
+remain in the ignored `data/media/` directory under generated IDs, even
+after the browser draft ends. Failed work is cleaned up, and the backend
+checks for abandoned staging folders at startup. Keep completed media you
+need before manually cleaning up the storage directory.
+
+Two media operations can run at once. The backend resolves storage relative
+to the code, discovers tools on PATH and passes argument lists to subprocesses.
+It prefers the current interpreter's yt-dlp module and falls back to a PATH
+executable. Temporary work lives in data/media/.staging on the same filesystem.
+Startup cleanup targets work directories older than 24 hours.
+
+## Segment a recording
+
+Open Segment after preparing a project recording. Click the waveform or its
+time ruler to seek. Use the playback toolbar to play, skip five seconds, change
+speed, expand the source video, or zoom around the playhead. Split at Playhead
+adds a boundary inside the current segment.
+
+Turn on **Select Ranges** and drag in the waveform to add one or more ranges.
+Overlapping or adjacent selections are combined. Add a range by time or edit
+its bounds in the selection controls. Selecting a row exposes its segment
+bounds. When you move a shared boundary, both neighboring segments update.
+Enter HH:MM:SS.mmm. Start must precede end and both must fit the recording.
+
+**Keep Selected** includes the selected ranges and excludes everything outside
+them. **Exclude Selected** excludes those ranges and preserves the status of
+the rest of the recording. Restore individual segments, use Keep All, or undo
+and redo edits. The recording and prepared WAV stay intact.
+
+Segments and selections belong to the current draft and media ID. Importing a
+replacement starts with one included segment on the new timeline. This state
+lasts for the browser session. Exclusion marks are used for editing decisions;
+playback continues on the original timeline so excluded passages can be reviewed.
+
+The backend scans the prepared WAV in blocks, caches 20 ms peak pairs, and
+serves those peaks to the browser. The waveform draws the visible area and
+uses the original media preview as its playback clock.
+
+## Transcribe & Review
+
+Open Transcribe & Review after preparing a project recording. The list shows
+included segments in time order. Pick a project provider or override it for a
+single segment. SaarAI is the initial default. Selecting Gemini sends the
+requested range to Google, so use it for recordings you are authorized to send.
+
+Transcribe one segment, select rows for a batch, or transcribe all pending
+segments. Requests run one at a time. Use **Stop After Current** to let the
+active request finish and release the queued rows. Busy and failed requests can
+be retried, and changing providers leaves the previous transcript intact.
+Replacing a transcript requires confirmation.
+
+The source player seeks within the selected segment. The transcript is read-only
+and stays with the draft across navigation. Changing a boundary invalidates
+that segment's result. Replacing the recording starts a new review list.
+Reloading the page clears the in-memory draft and results.
+
+## Transcription engine
+
+FFmpeg seeks within the prepared PCM WAV and writes only the requested
+samples to a temporary WAV, at the same bit depth and sample rate. The
+server removes the temporary clip when the request finishes. Run the
+backend with one process to reuse the local model and enforce one local
+transcription at a time. Gemini has two independent request slots. The API
+returns 429 when the relevant slots are occupied or Gemini reports quota
+exhaustion. Invalid ranges return 422 and unprepared media returns 409.
+
+Hohe and SaarAI keep the established non-overlapping 20-second inference
+chunks inside each requested segment. Each provider reads that segment into
+RAM as float32 audio before decoding, requiring about 64 KB per second for
+the waveform alone. For long recordings, use smaller user-defined ranges
+when runtime, memory or retries matter. Very short clips may have too few
+samples for the feature extractor.
+
+Gemini uploads the extracted clip in SDK-managed chunks and waits
+synchronously for one transcript per request.
+Google documents an eight-hour model limit in verbatim mode and recommends
+background processing for multi-hour recordings. This endpoint stays
+synchronous. Smaller ranges keep requests within practical network,
+quota, and timeout constraints. Set the Gemini API key in the backend
+environment before starting FastAPI. [Gemini transcription guide](https://aistudio.google.com/docs/transcribe)
+
+
+## Model management
+
+Both local providers use CTC beam search with width 100. SaarAI loads the saved
+four-gram decoder and UTF-8 unigrams. Hohe builds a five-gram KenLM decoder
+with alpha 0.3 and beta 0.5 and removes control markers from text.
+
+- SaarAI/Amharic-ASR-v3 at 38d52c07a96e101b049c592b92c46876739c338c
+- snapwre/hohe-asr-amharic at 217712df448adc0956b2d1b3f13bc30466c8733b
+
+The first run downloads missing files for the pinned model revisions into
+the Hugging Face cache.
+After both models are cached, set `$env:HF_HUB_OFFLINE = "1"` before running
+the commands again to verify offline operation. Local providers choose CUDA,
+then MPS, then CPU based on availability. Set `STT_DEVICE` to `cpu`, `cuda`,
+or `mps` to request a specific device. One local model and decoder stay
+loaded per process until the next provider or device switch. Run repeated
+calls in one Python process to exercise reuse. Enable Python INFO logging
+to see the device, whether the model was reused, model load time, inference
+and decoding time, and total request time. The result's
+`processing_seconds` covers inference and decoding.
+
+See [setup and device checks](SETUP.md) and the [API contracts](API.md).

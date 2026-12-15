@@ -1,0 +1,243 @@
+# Installation and verification
+
+Use a writable checkout under your own account. The scripts locate the repository
+from their own paths. Examples assume you start in the repository root.
+Setup installs project dependencies, runs tests and builds the frontend.
+It does not start servers, change system settings or download speech models.
+
+## Prerequisites by platform
+
+Use native 64-bit Python 3.12 and Node.js 22.12 or later (22.x recommended)
+with npm 10 or newer. Use a matching Node/npm pair. The frontend tests use
+Node's TypeScript support. Make sure both FFmpeg and FFprobe run from the
+terminal that starts the backend. The build needs AAC, H.264 (libx264)
+and MP3 (libmp3lame) encoders.
+
+### Windows 11 x64
+
+Install [Python 3.12](https://www.python.org/downloads/windows/) with the
+Python launcher, [Node.js](https://nodejs.org/en/download) and a
+[Windows FFmpeg build](https://ffmpeg.org/download.html#build-windows).
+Make its bin folder available to your terminal. Check with `py -3.12 -V`,
+`node -v`, `npm.cmd -v`, `ffmpeg -version` and `ffprobe -version`.
+
+Run `.\scripts\setup.ps1` in PowerShell. On a new installation the script
+uses the PyTorch 2.11.0 cu128 index when `nvidia-smi -L` sees an NVIDIA GPU,
+including the GTX 1660 Ti. Otherwise it uses the CPU index. Check the NVIDIA
+driver if you expected CUDA. To choose explicitly on a fresh install use
+`.\scripts\setup.ps1 -Torch cpu` or `.\scripts\setup.ps1 -Torch cu128`.
+If PowerShell blocks scripts, use your team's approved execution policy.
+For a blocked npm.ps1 shim use npm.cmd.
+
+### macOS on Apple Silicon
+
+Use a native terminal on the M2. Check `uname -m` and
+`python3.12 -c 'import platform; print(platform.machine())'` for arm64.
+Use the [macOS Python installer](https://www.python.org/downloads/macos/)
+and ARM64 Node.js. If you already use Homebrew, its python@3.12 and
+ffmpeg formulas are options. Check `node -p process.arch` for arm64.
+
+Run `sh scripts/setup.sh`. PyTorch 2.11.0 comes from PyPI. The native
+build supports CPU and reports MPS availability. If MPS is unavailable
+or an operation fails, start the backend with `export STT_DEVICE=cpu`
+in that terminal. The Mac runtime and model operations still need testing.
+
+### Ubuntu 24.04 LTS x86-64
+
+Check `uname -m`, `python3.12 -V`, `node -v` and `npm -v`. Ask the server
+owner to provision python3.12, python3.12-venv, ffmpeg and a compatible Node
+distribution with npm if missing. Check the Node version before using the
+distribution package. No desktop, database or service manager is required.
+
+Run `sh scripts/setup.sh` as the project user. Linux selects the
+[CPU-only PyTorch index](https://download.pytorch.org/whl/cpu/torch/).
+Direct requirements have compatible Python 3.12 wheel listings for Linux
+x86-64, including [KenLM-ex](https://pypi.org/project/kenlm-ex/0.2.1/#files).
+This checks packaging metadata only. Full dependency resolution, native
+imports, builds and inference still need testing on Ubuntu.
+
+Check `df -h . "$HOME"`, `free -h` and `nproc` first. Allow several GiB
+for packages and caches plus space for model weights, sources, temporary
+copies and converted audio. A prepared WAV adds about 115 MB per hour.
+Model memory and CPU time may dominate on a shared VPS. Start with a short
+clip and monitor resource use. Do not change existing services or firewall rules.
+
+## Repeating setup
+
+- The scripts create backend/.venv312 only if absent. They check the interpreter,
+  architecture and isolation before using pip. The older .venv is left alone.
+  An incomplete environment or different torch build stops setup. Inspect it
+  manually or use a separate checkout for a clean install or device change.
+- pip installs wheels for the pinned core, local and media requirements,
+  including yt-dlp with default extras. Satisfied packages are reused.
+  NumPy stays below 2 for the decoder. The kenlm-ex wheel provides kenlm.
+  If pip reports no matching wheel, check the interpreter, architecture,
+  package index and network before changing any pins.
+- The committed frontend lockfile is compared with npm's installed lock
+  and top-level dependency tree. Missing or stale dependencies trigger
+  `npm ci` with development dependencies. This replaces node_modules.
+  Avoid running install mode during an active editing session.
+- To skip installation, use `.\scripts\setup.ps1 -VerifyOnly` or
+  `sh scripts/setup.sh --verify-only`. Both modes check package versions,
+  imports, `pip check`, devices and media commands, run the backend and
+  frontend tests and rebuild frontend/dist. A build failure after copying
+  node_modules across platforms calls for a fresh `npm ci` inside frontend.
+  For additional frontend checks use `npm run lint`.
+
+## Manual launch and remote access
+
+Follow the [two-terminal launch instructions](../README.md#get-started).
+Use one backend process. Check http://127.0.0.1:8000/health for a status
+of ok and use Settings to recheck the browser connection. If ports are
+occupied, check existing services first. Vite proxies to port 8000.
+
+For private VPS testing, start both servers on the remote loopback interface.
+From your workstation forward Vite through an existing authorized SSH account.
+
+```sh
+ssh -N -L 127.0.0.1:5173:127.0.0.1:5173 user@your-server
+```
+
+Open http://127.0.0.1:5173 locally. Match the remote port to Vite's printed
+port. Use a different local port if needed. Vite forwards API requests on
+the server. Close the tunnel with Ctrl+C. Uploaded recordings and local
+models reside on the server. This alpha has no public hosting or authentication.
+
+## Models and optional credentials
+
+The first SaarAI or Hohe request may download missing files to the user's
+Hugging Face cache. Keep the same account and cache configuration for reuse.
+After caching, set `HF_HUB_OFFLINE=1` to test offline operation. Device
+selection tries CUDA, MPS and then CPU. Set `STT_DEVICE` to cpu, cuda,
+mps or auto in the backend terminal before launch. Detection alone cannot
+verify inference. Test a short prepared segment and inspect its text.
+
+Each Gemini user should create a personal [AI Studio key](https://aistudio.google.com/apikey).
+Set it in the backend terminal **before** starting Uvicorn. Never put it
+in frontend variables, source files, shell history or shared logs.
+The backend also accepts GOOGLE_API_KEY. No key is needed for local providers.
+
+PowerShell supports a hidden prompt.
+
+```powershell
+$env:GEMINI_API_KEY = [System.Net.NetworkCredential]::new("", (Read-Host "Gemini API key" -AsSecureString)).Password
+```
+
+In Bash or zsh use a silent read.
+
+```sh
+printf 'Gemini API key: '
+IFS= read -rs GEMINI_API_KEY
+printf '\n'
+export GEMINI_API_KEY
+```
+
+After stopping your own backend, use `Remove-Item Env:GEMINI_API_KEY`
+or `unset GEMINI_API_KEY`. Only send audio you have permission to share.
+
+## Optional live checks on Apple Silicon
+
+Activate with `cd backend` and `source .venv312/bin/activate`.
+From the activated `backend` environment, replace the example WAV path
+with your own short PCM WAV. This runs both providers twice in one process
+and prints the selected device, model reuse, and timings.
+
+```sh
+audio="/absolute/path/to/short-16k-mono.wav"
+STT_DEVICE=mps python - "$audio" <<'PY'
+import logging
+import sys
+from pathlib import Path
+from app.providers import create_provider
+
+logging.basicConfig(level=logging.INFO)
+for name in ("saarai", "saarai", "hohe", "hohe"):
+    result = create_provider(name).transcribe(Path(sys.argv[1]))
+    print(result)
+PY
+```
+
+Repeat with `STT_DEVICE=cpu` to check CPU inference. If MPS reports an
+unsupported operation or runs out of memory, the request fails with an error.
+Retry the full request on CPU. After both models are cached, repeat with
+`HF_HUB_OFFLINE=1` to verify offline reuse. For Gemini on macOS, use the
+same WAV path and a key from Google AI Studio.
+
+```sh
+printf 'Enter Gemini API key: '
+IFS= read -rs GEMINI_API_KEY
+printf '\n'
+export GEMINI_API_KEY
+python -c 'import sys; from pathlib import Path; from app.providers import create_provider; print(create_provider("gemini").transcribe(Path(sys.argv[1])))' "$audio"
+unset GEMINI_API_KEY
+```
+
+## Verify Gemini in PowerShell
+
+Sign in to [Google AI Studio and create an API key](https://aistudio.google.com/apikey)
+for the project you want to use. Keep the key in your current PowerShell
+session and never commit credentials to Git.
+
+Open PowerShell 7.2 or later at the repository root. With the core backend
+dependencies installed, paste the block below. When prompted, enter the full
+path to a PCM WAV you are authorized to send to Google. Enter the path without
+surrounding quotes. Paths with spaces are supported.
+
+```powershell
+Set-Location backend
+. .\.venv312\Scripts\Activate.ps1
+
+$audioPath = Read-Host "Enter the full path to your PCM WAV file"
+$env:GEMINI_API_KEY = Read-Host "Enter Gemini API key" -MaskInput
+
+python -c "import sys; from pathlib import Path; from app.providers import create_provider; r = create_provider('gemini').transcribe(Path(sys.argv[1])); print(r)" "$audioPath"
+
+Remove-Item Env:GEMINI_API_KEY
+```
+
+On success, the command prints a `TranscriptionResult` containing the Amharic
+transcript, provider ID `gemini-transcribe-1`, audio duration, processing time,
+and token counts when Google returns them.
+
+| Metric | Historical run on `test_10m_13m.wav` |
+| --- | ---: |
+| Audio duration | 180 seconds |
+| Processing time | 9.51 seconds |
+| Input tokens | 4,501 |
+| Output tokens | 1,068 |
+
+- If the provider asks for an API key, rerun the masked prompt in the same
+  PowerShell session.
+- If Gemini reports HTTP 400 for an invalid key, HTTP 401, or HTTP 403, check
+  that you copied the current key and that its project has Gemini API access.
+  [Google AI Studio API key guide](https://aistudio.google.com/docs/api-key)
+- If Gemini reports HTTP 429, check the project's quota and rate limits.
+  Wait for the active limit to reset before retrying.
+  [Gemini API troubleshooting](https://aistudio.google.com/docs/troubleshooting)
+
+## Batch verification
+
+From `backend`, run the contract tests and set the path to your copy of the
+three-minute benchmark WAV. For other inputs, supply a PCM WAV for Gemini
+and 16 kHz mono audio for local ASR.
+
+```powershell
+$python = ".\.venv312\Scripts\python.exe"
+& $python -m unittest discover -s tests -v
+$audio = "C:\path\to\test_10m_13m.wav"
+$transcribe = "import logging, sys; from pathlib import Path; from app.providers import create_provider; logging.basicConfig(level=logging.INFO); r = create_provider(sys.argv[1]).transcribe(Path(sys.argv[2])); print(r.provider, r.duration_seconds, r.processing_seconds, len(r.text)); Path(sys.argv[3]).write_text(r.text, encoding='utf-8')"
+
+New-Item -ItemType Directory -Force exports | Out-Null
+& $python -c $transcribe hohe $audio exports/hohe.txt
+& $python -c $transcribe saarai $audio exports/saarai.txt
+```
+For Gemini, use a benchmark recording you are authorized to send to Google.
+Enter the API key in the current PowerShell session and run the same command
+with provider `gemini`. The text output is UTF-8 and stays in the ignored
+`exports` directory.
+
+```powershell
+$env:GEMINI_API_KEY = [System.Net.NetworkCredential]::new("", (Read-Host "Gemini API key" -AsSecureString)).Password
+& $python -c $transcribe gemini $audio exports/gemini.txt
+Remove-Item Env:GEMINI_API_KEY
+```

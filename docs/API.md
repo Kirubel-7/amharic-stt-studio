@@ -1,0 +1,79 @@
+# Local API
+
+Use http://127.0.0.1:8000 directly or the Vite proxy at /api. GET /health
+returns {"status":"ok"}. Media and transcription routes require loopback
+clients, hosts and local origins. Cross-site requests are rejected.
+See [interactive schemas](http://127.0.0.1:8000/docs) while FastAPI runs.
+
+## Media
+
+| Method and path | Result |
+| --- | --- |
+| `POST /media/upload?filename=…` | Import an `application/octet-stream` file and return metadata |
+| `POST /media/youtube` | Import a single video from JSON fields `url` and `authorized` |
+| `GET /media/{id}` | Inspect media metadata and streams |
+| `POST /media/{id}/convert/{output}` | Prepare `speech` or convert to `wav`, `mp3`, `m4a`, or `flac` |
+| `GET /media/{id}/playback` | Stream a preview with byte-range support |
+| `GET /media/{id}/download/{output}` | Download prepared or converted audio |
+| `GET /media/{id}/waveform` | Get compact waveform peaks from the prepared speech WAV |
+
+Upload and YouTube import return HTTP 201 with the same JSON as metadata.
+Fields include id (UUID), name, source (local or youtube), duration_seconds,
+size_bytes, format, streams, playback_kind, playback_mime and playback_uses_original.
+Streams contain index, kind, codec and optional channels, sample_rate, width and
+height. YouTube requires a single HTTPS video URL and authorized set to true.
+
+Conversion returns media_id, output, format and size_bytes. Prepare speech
+before waveform or transcription requests. Waveform returns interval_ms (20)
+and peaks (base64 signed 8-bit minimum/maximum pairs). Playback and download
+also accept HEAD.
+
+Example using a local WAV in a POSIX shell. Replace MEDIA_ID with the returned id.
+
+```sh
+curl --data-binary @sample.wav -H 'Content-Type: application/octet-stream' \
+  'http://127.0.0.1:8000/media/upload?filename=sample.wav'
+curl -X POST http://127.0.0.1:8000/media/MEDIA_ID/convert/speech
+```
+
+## Transcribe one segment through the API
+
+Use `POST /transcriptions` directly on the loopback FastAPI server. Open
+`http://127.0.0.1:8000/docs` to try the endpoint. Import media and prepare
+its transcription WAV first. Substitute its media ID and the segment's
+actual start and end times.
+
+```json
+{
+  "media_id": "00000000-0000-0000-0000-000000000000",
+  "segment_id": "segment-1",
+  "start_ms": 1250,
+  "end_ms": 18750,
+  "provider": "hohe"
+}
+```
+
+Choose `gemini`, `saarai`, or `hohe`. The interval includes the start
+and excludes the end. The segment ID is a caller-supplied identifier echoed
+in the result. HTTP 200 returns the request fields plus `model`, `text`,
+`duration_seconds`, `processing_seconds`, `input_tokens`, and
+`output_tokens`. Token counts are null when the provider supplies none.
+Processing time uses the provider's existing measurement and excludes
+endpoint extraction. Local timing also excludes model loading.
+
+Send JSON with a nonblank segment_id of at most 128 characters. Times are
+integer milliseconds with 0 <= start_ms < end_ms within the prepared audio.
+The transcription and YouTube JSON bodies are limited to 4096 bytes.
+
+## Errors
+
+Read the JSON detail field, which may be a message or a list of validation
+issues. Correct the request before retrying a validation failure.
+
+- 403 indicates a rejected host, client or origin. 404 indicates missing media or output.
+- 408 indicates an interrupted upload, 413 an oversized request and 415 an incorrect upload content type.
+- 409 requires speech preparation. 422 covers invalid fields, audio or ranges.
+- 429 indicates busy transcription slots or Gemini quota limits. Wait before retrying.
+- 502 covers provider or download failures. 503 includes busy media workers,
+  missing tools, unavailable models and missing or denied credentials.
+- 504 indicates a tool timeout. For 507 check storage permissions and free space.

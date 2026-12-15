@@ -21,6 +21,11 @@ data/
 uploads/
 exports/
 models/
+.cache/
+.huggingface/
+*.tmp
+*.part
+*.tsbuildinfo
 
 # IDE
 .vscode/
