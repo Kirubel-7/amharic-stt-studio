@@ -26,8 +26,8 @@ Open the local URL printed by Vite. The development proxy forwards
 connection after restarting the backend. Keep both servers bound to loopback.
 
 Projects created in the browser are session drafts and disappear on reload.
-Prepare and Segment retain the active draft's media and edits when you switch
-tasks. Transcribe & Review, Export, and provider settings are still placeholders.
+Prepare, Segment, and Transcribe & Review retain the active draft's media
+and work when you switch tasks. Export and provider settings are still placeholders.
 
 From `frontend`, run `npm run test`, `npm run typecheck`, `npm run lint`, and
 `npm run build` to verify changes.
@@ -111,6 +111,24 @@ playback continues on the original timeline so excluded passages can be reviewed
 The backend scans the prepared WAV in blocks, caches 20 ms peak pairs, and
 serves those peaks to the browser. The waveform draws the visible area and
 uses the original media preview as its playback clock.
+
+## Transcribe & Review
+
+Open Transcribe & Review after preparing a project recording. The list shows
+included segments in time order. Pick a project provider or override it for a
+single segment. SaarAI is the initial default. Selecting Gemini sends the
+requested range to Google, so use it for recordings you are authorized to send.
+
+Transcribe one segment, select rows for a batch, or transcribe all pending
+segments. Requests run one at a time. Use **Stop After Current** to let the
+active request finish and release the queued rows. Busy and failed requests can
+be retried, and changing providers leaves the previous transcript intact.
+Replacing a transcript requires confirmation.
+
+The source player seeks within the selected segment. The transcript is read-only
+and stays with the draft across navigation. Changing a boundary invalidates
+that segment's result. Replacing the recording starts a new review list.
+Reloading the page clears the in-memory draft and results.
 
 ## Transcribe one segment through the API
 

@@ -62,7 +62,7 @@ test('undo and redo restore edits independently of temporary selections', () => 
 test('parse whole milliseconds and reject malformed, reversed or out of bounds ranges', () => {
   assert.equal(timestamp(3661501), '01:01:01.501')
   assert.equal(parseTimestamp('01:01:01.501'), 3661501)
-  assert.equal(parseTimestamp('1.002'), 1002)
+  assert.ok(Number.isNaN(parseTimestamp('1.002')))
   for (const text of ['1:90:00', '-3', '2.0001', 'not a time', '']) assert.ok(Number.isNaN(parseTimestamp(text)))
   assert.equal(validRange(9, 10, 10), true)
   for (const range of [[10, 9], [0, 0], [0, 11], [0, 0.5]]) assert.equal(validRange(...range, 10), false)

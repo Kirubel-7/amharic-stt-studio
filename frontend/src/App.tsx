@@ -10,8 +10,12 @@ import type { Health } from './health'
 import { formatDuration } from './media'
 import type { Media, Preparation } from './media'
 import { Prepare } from './Prepare'
+import { ReviewWorkspace } from './ReviewWorkspace'
+import { createReviewStore } from './reviewStore'
 import { SegmentWorkspace } from './SegmentWorkspace'
+import { createSegmentDraft } from './segments'
 import type { SegmentDraft } from './segments'
+import { transcribe } from './transcription'
 import { Badge, Button, Dialog, EmptyState, Input, Progress } from './ui'
 
 type Project = { id: string; title: string; createdAt: Date }
@@ -19,7 +23,7 @@ type Project = { id: string; title: string; createdAt: Date }
 const steps = [
   { path: 'prepare', label: 'Prepare', title: 'Prepare Media', icon: FileAudio },
   { path: 'segment', label: 'Segment', title: 'Segment Audio', icon: Scissors },
-  { path: 'review', label: 'Transcribe & Review', title: 'Transcribe & Review', icon: ListChecks, description: 'Provider selection and transcript review will be available here.' },
+  { path: 'review', label: 'Transcribe & Review', title: 'Transcribe & Review', icon: ListChecks },
   { path: 'export', label: 'Export', title: 'Export', icon: ArrowDownToLine, description: 'Transcript preview and file export will be available here.' },
 ]
 
@@ -38,12 +42,17 @@ export function App() {
   const [activeId, setActiveId] = useState<string>()
   const [preparations, setPreparations] = useState<Record<string, Preparation>>({})
   const [segmentation, setSegmentation] = useState<Record<string, SegmentDraft>>({})
+  const [reviewStore] = useState(() => createReviewStore(transcribe))
   const active = projects.find((project) => project.id === activeId)
   const activePreparation = activeId ? preparations[activeId] : undefined
   const { health, retry } = useBackendHealth()
   const navigate = useNavigate()
 
   function updatePreparation(key: string, changes: Partial<Preparation>) {
+    if (key !== 'standalone' && changes.media) {
+      const { id, duration_seconds } = changes.media
+      reviewStore.setSource(key, id, createSegmentDraft(id, Math.max(1, Math.round(duration_seconds * 1000))).segments)
+    }
     setPreparations((previous) => ({
       ...previous,
       [key]: { ...previous[key], ...changes },
@@ -94,9 +103,13 @@ export function App() {
                   preparation={activePreparation}
                   saved={activeId ? segmentation[activeId] : undefined}
                   onChange={(draft) => {
-                    if (activeId) setSegmentation((previous) => ({ ...previous, [activeId]: draft }))
+                    if (!activeId || reviewStore.getSnapshot().projects[activeId]?.mediaId !== draft.mediaId) return
+                    reviewStore.setSource(activeId, draft.mediaId, draft.segments)
+                    setSegmentation((previous) => ({ ...previous, [activeId]: draft }))
                   }}
-                /> : undefined}
+                /> : step.path === 'review'
+                  ? <ReviewWorkspace projectId={activeId} preparation={activePreparation} store={reviewStore} />
+                  : undefined}
             </Workspace>
           } />
         ))}

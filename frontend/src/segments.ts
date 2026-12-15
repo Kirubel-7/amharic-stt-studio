@@ -116,8 +116,18 @@ export function timestamp(ms: number): string {
 }
 
 export function parseTimestamp(value: string): number {
-  const text = value.trim()
-  if (/^\d+(?:\.\d{1,3})?$/.test(text)) return Math.round(Number(text) * 1000)
-  const match = /^(\d+):([0-5]\d):([0-5]\d(?:\.\d{1,3})?)$/.exec(text)
-  return match ? Math.round((Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3])) * 1000) : NaN
+  const match = /^(\d{2}):([0-5]\d):([0-5]\d)\.(\d{3})$/.exec(value)
+  return match ? Number(match[1]) * 3600000 + Number(match[2]) * 60000
+    + Number(match[3]) * 1000 + Number(match[4]) : NaN
+}
+
+export function timestampRangeError(start: string, end: string, duration: number): string {
+  const startMs = parseTimestamp(start)
+  const endMs = parseTimestamp(end)
+  if (Number.isNaN(startMs) || Number.isNaN(endMs)) {
+    return 'Enter both times as HH:MM:SS.mmm. Minutes and seconds must be 00–59, milliseconds 000–999.'
+  }
+  if (startMs > duration || endMs > duration) return `Times cannot exceed the recording duration of ${timestamp(duration)}.`
+  if (startMs >= endMs) return 'Start time must be earlier than end time.'
+  return ''
 }

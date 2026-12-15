@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
+import { TimestampInput } from './TimestampInput'
 import type { FormEvent } from 'react'
 import { Link } from 'react-router'
 import {
@@ -9,10 +10,10 @@ import { formatDuration, playbackUrl } from './media'
 import type { Preparation } from './media'
 import {
   adjustSegment, applyRanges, commitSegments, createSegmentDraft, normalizeRanges,
-  parseTimestamp, redoSegments, splitAt, timestamp, undoSegments, validRange,
+  parseTimestamp, redoSegments, splitAt, timestamp, timestampRangeError, undoSegments, validRange,
 } from './segments'
 import type { SegmentDraft, TimeRange } from './segments'
-import { Badge, Button, Dialog, EmptyState, Input, Progress } from './ui'
+import { Badge, Button, Dialog, EmptyState, Progress } from './ui'
 import { Waveform } from './Waveform'
 import type { Peaks } from './Waveform'
 
@@ -214,7 +215,7 @@ function SegmentEditor({ draft, duration, isVideo, replaced, onChange }: {
         </div>
       </div>
       {selecting && <p className="segment-hint">Drag across the waveform to add a range. Drag again to add another; overlapping ranges are combined.</p>}
-      {addByTime && <RangeFields label="New range" range={{ startMs: position, endMs: Math.min(position + 5000, duration) }} save={addRange} />}
+      {addByTime && <RangeFields duration={duration} label="New range" range={{ startMs: position, endMs: Math.min(position + 5000, duration) }} save={addRange} />}
       {!peakResult && <div className="segment-wave-status" role="status"><AudioLines size={15} /> Loading waveform <Progress label="Loading waveform" /></div>}
       {peakResult?.error && <div className="segment-wave-status"><span role="alert">{peakResult.error}</span>
         <Button onClick={() => { setPeakResult(undefined); setPeakAttempt((count) => count + 1) }}>Retry waveform</Button>
@@ -236,7 +237,7 @@ function SegmentEditor({ draft, duration, isVideo, replaced, onChange }: {
           <label>Range <select aria-label="Selected range" value={currentRangeIndex} onChange={(event) => setSelectionIndex(Number(event.target.value))}>
             {selections.map((_, index) => <option key={index} value={index}>Range {index + 1}</option>)}
           </select></label>
-          {chosenRange && <RangeFields key={`${chosenRange.startMs}-${chosenRange.endMs}`} label="Selection"
+          {chosenRange && <RangeFields duration={duration} key={`${chosenRange.startMs}-${chosenRange.endMs}`} label="Selection"
             range={chosenRange} save={(range) => editRange(currentRangeIndex, range)} />}
           <Button aria-label="Remove selected range" onClick={() => {
             setMessage('')
@@ -270,7 +271,7 @@ function SegmentEditor({ draft, duration, isVideo, replaced, onChange }: {
         </li>)}
       </ul>
       {selected && <div className="segment-editor-row">
-        <RangeFields key={`${selected.id}-${selected.startMs}-${selected.endMs}`} label="Segment"
+        <RangeFields duration={duration} key={`${selected.id}-${selected.startMs}-${selected.endMs}`} label="Segment"
           range={selected} lockStart={selected.startMs === 0} lockEnd={selected.endMs === duration}
           save={(range) => editSegment(selected.id, range)} />
         {selected.included && <Button onClick={() => onChange(commitSegments(draft,
@@ -288,18 +289,31 @@ function SegmentEditor({ draft, duration, isVideo, replaced, onChange }: {
   </main>
 }
 
-function RangeFields({ label, range, save, lockStart, lockEnd }: {
-  label: string; range: TimeRange; save: (range: TimeRange) => void; lockStart?: boolean; lockEnd?: boolean
+function RangeFields({ duration, label, range, save, lockStart, lockEnd }: {
+  duration: number; label: string; range: TimeRange; save: (range: TimeRange) => void; lockStart?: boolean; lockEnd?: boolean
 }) {
   const [start, setStart] = useState(timestamp(range.startMs))
   const [end, setEnd] = useState(timestamp(range.endMs))
+  const [startError, setStartError] = useState('')
+  const [endError, setEndError] = useState('')
+  const [submitted, setSubmitted] = useState(false)
+  const errorId = useId()
+  const error = startError || endError || timestampRangeError(start, end, duration)
+  const visibleError = (submitted || startError || endError) && error
   function submit(event: FormEvent) {
     event.preventDefault()
+    setSubmitted(true)
+    if (error) return
     save({ startMs: parseTimestamp(start), endMs: parseTimestamp(end) })
   }
   return <form className="time-fields" onSubmit={submit}>
-    <label>Start <Input aria-label={`${label} start`} disabled={lockStart} value={start} onChange={(event) => setStart(event.target.value)} /></label>
-    <label>End <Input aria-label={`${label} end`} disabled={lockEnd} value={end} onChange={(event) => setEnd(event.target.value)} /></label>
+    <label>Start <TimestampInput label={`${label} start`} disabled={lockStart} value={start}
+      errorId={visibleError && !endError ? errorId : undefined}
+      onEdit={(value, error) => { setStart(value); setStartError(error) }} /></label>
+    <label>End <TimestampInput label={`${label} end`} disabled={lockEnd} value={end}
+      errorId={visibleError && !startError ? errorId : undefined}
+      onEdit={(value, error) => { setEnd(value); setEndError(error) }} /></label>
     <Button type="submit" disabled={!!lockStart && !!lockEnd}>{label === 'New range' ? 'Add Range' : 'Apply Bounds'}</Button>
+    {visibleError && <p id={errorId} role="alert" className="prepare-error basis-full">{error}</p>}
   </form>
 }

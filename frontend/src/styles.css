@@ -173,6 +173,27 @@
   .time-fields label { @apply text-xs text-studio-muted; }
   .time-fields input { @apply mt-0.5 block min-h-9 w-[116px] px-2 py-1 font-mono text-xs; }
   .time-fields input:disabled { @apply bg-[#eff2f0] opacity-75; }
+  .review-grid { @apply grid items-start gap-5 lg:grid-cols-[310px_minmax(0,1fr)]; }
+  .review-detail { @apply grid min-w-0 gap-4; }
+  .review-card { @apply min-w-0 space-y-3 p-4; }
+  .review-run { @apply border-[#c7ded6] bg-[#f0f7f4]; }
+  .review-run p { @apply mt-0.5 text-xs; }
+  .review-list-heading { @apply border-b border-studio-edge bg-[#edf2ef] px-4 py-3; }
+  .review-list-heading p { @apply text-xs; }
+  .review-list { @apply max-h-[460px] overflow-y-auto; }
+  .review-list li { @apply flex items-start gap-2 border-b border-studio-edge px-3; }
+  .review-row-active { @apply bg-[#e6f3ef]; }
+  .review-list input { @apply mt-4 size-4 accent-studio-teal; }
+  .review-list button { @apply flex min-w-0 flex-1 flex-col items-start gap-1 rounded-md py-2.5 text-left text-sm; }
+  .review-list button > span:first-child { @apply flex w-full flex-wrap items-center justify-between gap-1; }
+  .review-batch-actions { @apply grid gap-2 bg-[#edf2ef] p-3; }
+  .review-providers { @apply flex flex-wrap items-end gap-3 space-y-0; }
+  .review-provider-field { @apply min-w-40 flex-1; }
+  .review-submit { @apply min-h-10; }
+  .review-player { @apply flex flex-wrap items-center gap-3; }
+  .review-player input { @apply min-w-20 flex-1 accent-studio-teal; }
+  .review-transcript { @apply min-h-52 rounded-md border border-studio-edge bg-[#f5f7f6] p-4 text-base leading-loose break-words whitespace-pre-wrap; }
+  .review-result-meta { @apply text-xs text-studio-muted; }
 }
 
 @keyframes progress-scan {
