@@ -1,0 +1,100 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Noto Sans Ethiopic", "Segoe UI", system-ui, sans-serif;
+  --color-studio-ink: #192a29;
+  --color-studio-muted: #526460;
+  --color-studio-edge: #dce5e1;
+  --color-studio-canvas: #f5f7f6;
+  --color-studio-teal: #034744;
+}
+
+@layer base {
+  body { @apply bg-studio-canvas font-sans text-studio-ink antialiased; font-size: 14px; }
+  h1 { @apply text-3xl font-semibold tracking-tight; }
+  h2 { @apply text-lg font-semibold tracking-tight; }
+  p { @apply text-studio-muted; }
+  :where(button, a, input):focus-visible { outline: 2px solid #287f75; outline-offset: 3px; }
+  :lang(am) { font-family: "Noto Sans Ethiopic", sans-serif; line-height: 1.75; }
+}
+
+@layer components {
+  .skip-link { @apply absolute left-4 top-3 z-10 -translate-y-24 rounded-md bg-white px-3 py-2 focus:translate-y-0; }
+  .app-header { @apply border-b border-studio-edge bg-white; }
+  .header-inner { @apply mx-auto flex min-h-16 max-w-[1480px] flex-wrap items-center gap-x-7 gap-y-2 px-5 py-2.5 sm:px-8; }
+  .brand { @apply inline-flex shrink-0 items-center gap-2.5 font-semibold tracking-tight; }
+  .brand-mark { @apply grid size-8 place-items-center rounded-md bg-studio-teal text-white; }
+  .main-nav { @apply flex flex-wrap items-center gap-1 text-sm; }
+  .main-nav a { @apply rounded-md px-3 py-2 text-studio-muted hover:bg-studio-canvas hover:text-studio-ink; }
+  .main-nav a.active { @apply bg-[#dbeeea] font-medium text-studio-teal; }
+  .header-status { @apply ml-auto flex flex-wrap items-center gap-2; }
+  .active-title { @apply max-w-40 truncate; }
+  .status-dot { @apply size-1.5 shrink-0 rounded-full bg-current; }
+  .badge { @apply inline-flex min-h-6 items-center gap-1.5 rounded-md px-2 py-0.5 text-xs font-medium whitespace-nowrap; }
+  .badge-neutral { @apply bg-[#eef2f0] text-studio-muted; }
+  .badge-success { @apply bg-[#e3f1e9] text-[#235844]; }
+  .badge-warning { @apply bg-[#fbedd9] text-[#744713]; }
+  .content { @apply mx-auto max-w-[1200px] px-5 pt-10 pb-16 sm:px-8 sm:pt-12; }
+  .page-heading { @apply mb-7 flex flex-wrap items-start justify-between gap-4; }
+  .page-heading p { @apply mt-2; }
+  .page-heading > .button { @apply mt-1; }
+  .button { @apply inline-flex min-h-9 cursor-pointer items-center justify-center gap-2 rounded-md border border-studio-edge bg-white px-3 py-1.5 text-sm font-medium whitespace-nowrap hover:bg-[#edf2ef] disabled:pointer-events-none disabled:opacity-50; }
+  .button-primary { @apply border-studio-teal bg-studio-teal text-white hover:border-[#123b38] hover:bg-[#123b38]; }
+  .icon-button { @apply size-8 min-h-0 px-0 py-0; }
+  .control { @apply min-h-10 w-full rounded-md border border-studio-edge bg-white px-3 py-2 text-sm placeholder:text-studio-muted; }
+  .project-toolbar { @apply mb-4 flex flex-wrap items-center justify-between gap-3 text-xs text-studio-muted; }
+  .search { @apply relative block w-full max-w-[320px]; }
+  .search > svg { @apply pointer-events-none absolute top-3 left-3; }
+  .search .control { @apply pl-9; }
+  .panel { @apply overflow-hidden rounded-lg border border-studio-edge bg-white; }
+  .table-panel { @apply overflow-x-auto; }
+  table { @apply w-full min-w-[610px] border-collapse text-left text-sm; }
+  thead { @apply bg-[#edf2ef] text-xs text-studio-muted; }
+  thead th { @apply px-5 py-3 font-medium whitespace-nowrap; }
+  thead th:first-child { @apply w-[37%]; }
+  thead th:last-child, tbody tr:not(:has(td[colspan])) td:last-child { @apply text-right; }
+  tbody tr { @apply border-t border-studio-edge; }
+  tbody td:not([colspan]), tbody th { @apply px-5 py-3.5; }
+  tbody td:not([colspan]) { @apply text-studio-muted; }
+  .project-name { @apply max-w-64 wrap-break-word font-medium; }
+  .table-progress { @apply max-w-36 space-y-1.5 text-xs; }
+  .progress { @apply block h-1 w-full appearance-none overflow-hidden rounded-full bg-[#e4ebe7] text-studio-teal; }
+  .progress::-webkit-progress-bar { background: #e4ebe7; }
+  .progress::-webkit-progress-value { background: #034744; }
+  .progress::-moz-progress-bar { background: #034744; }
+  .progress:indeterminate { background: linear-gradient(90deg, #e4ebe7, #69a59b 50%, #e4ebe7); background-size: 200% 100%; animation: progress-scan 1.5s linear infinite; }
+  .progress:indeterminate::-webkit-progress-bar { background: transparent; }
+  .empty-state { @apply flex min-h-[270px] flex-col items-center justify-center gap-2 px-6 py-11 text-center; }
+  .empty-state p { @apply max-w-[420px] text-sm leading-relaxed; }
+  .empty-state .button { @apply mt-3; }
+  .empty-icon { @apply mb-2 grid size-13 place-items-center rounded-xl border border-[#dbeae5] bg-[#edf5f2] text-studio-teal; }
+  .workspace-bar { @apply border-b border-studio-edge bg-[#edf2ef]; }
+  .workspace-inner { @apply mx-auto flex min-h-13 max-w-[1480px] flex-wrap items-center justify-between gap-2 px-5 py-2 sm:px-8; }
+  .workspace-name { @apply flex min-w-0 items-center gap-2 text-sm font-medium; }
+  .workspace-name span { @apply max-w-72 truncate; }
+  .workspace-name svg { @apply shrink-0 text-studio-muted; }
+  .task-nav { @apply flex flex-wrap items-center gap-1; }
+  .task-item { @apply inline-flex items-center gap-1; }
+  .task-divider { @apply text-studio-muted; }
+  .task-nav a { @apply inline-flex items-center gap-1.5 rounded-md border border-transparent px-2.5 py-1.5 text-xs whitespace-nowrap hover:bg-white; }
+  .task-nav a.active { @apply border-studio-edge bg-white font-semibold text-studio-teal; }
+  .settings { @apply max-w-[870px]; }
+  .settings-card { @apply mb-4 space-y-4 p-5; }
+  .settings-heading { @apply flex flex-wrap items-center gap-2.5; }
+  .settings-heading > svg { @apply text-studio-teal; }
+  .settings-heading .badge { @apply sm:ml-3; }
+  dialog { @apply fixed inset-0 m-auto w-[calc(100%-2rem)] max-w-[440px] rounded-xl border border-studio-edge bg-white p-6 shadow-xl; }
+  dialog::backdrop { background: rgb(25 42 41 / 38%); }
+  .dialog-description { @apply mt-2 mb-5 text-sm; }
+  .field-label { @apply mb-1.5 block text-sm font-medium; }
+  .dialog-actions { @apply mt-5 flex justify-end gap-2; }
+}
+
+@keyframes progress-scan {
+  from { background-position: 100% 0; }
+  to { background-position: -100% 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .progress:indeterminate { animation: none; }
+}

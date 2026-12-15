@@ -3,6 +3,36 @@
 The Phase 10 transcription engine runs from the Python backend. Select
 `gemini` for cloud transcription or `hohe` and `saarai` for local inference.
 
+## Frontend development
+
+Install the core backend dependencies below first. Start FastAPI in one
+terminal from `backend` with the Python 3.12 virtual environment activated.
+
+```sh
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+
+In a second terminal, start Vite from the repository root using Node.js
+22.12 or later on the Node 22 line.
+
+```sh
+cd frontend
+npm ci
+npm run dev
+```
+
+Open the local URL printed by Vite. The development proxy connects
+`/api/health` to FastAPI's `/health`. Open Settings to check the connection
+again after restarting the backend. Projects and workspace navigation work
+while the backend is unavailable.
+
+Projects created in the browser are session drafts and disappear on reload.
+Prepare, Segment, Transcribe & Review, and Export are navigation placeholders.
+The frontend reads backend health and leaves provider configuration to the backend.
+
+From `frontend`, run `npm run typecheck`, `npm run lint`, and
+`npm run build` to verify changes.
+
 ## Install on Windows x64
 
 Use Python 3.12 x64 and PowerShell from the repository root. The Windows
