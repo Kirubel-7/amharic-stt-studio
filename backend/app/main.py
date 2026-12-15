@@ -3,6 +3,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from .media import clean_staging, router as media_router
+from .transcriptions import router as transcription_router
 
 
 @asynccontextmanager
@@ -17,6 +18,7 @@ app = FastAPI(
     lifespan=lifespan,
 )
 app.include_router(media_router)
+app.include_router(transcription_router)
 
 
 @app.get("/health")

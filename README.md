@@ -112,6 +112,54 @@ The backend scans the prepared WAV in blocks, caches 20 ms peak pairs, and
 serves those peaks to the browser. The waveform draws the visible area and
 uses the original media preview as its playback clock.
 
+## Transcribe one segment through the API
+
+Use `POST /transcriptions` directly on the loopback FastAPI server. Open
+`http://127.0.0.1:8000/docs` to try the endpoint. Import media and prepare
+its transcription WAV first. Substitute its media ID and the segment's
+actual start and end times.
+
+```json
+{
+  "media_id": "00000000-0000-0000-0000-000000000000",
+  "segment_id": "segment-1",
+  "start_ms": 1250,
+  "end_ms": 18750,
+  "provider": "hohe"
+}
+```
+
+Choose `gemini`, `saarai`, or `hohe`. The interval includes the start
+and excludes the end. The segment ID is a caller-supplied identifier echoed
+in the result. HTTP 200 returns the request fields plus `model`, `text`,
+`duration_seconds`, `processing_seconds`, `input_tokens`, and
+`output_tokens`. Token counts are null when the provider supplies none.
+Processing time uses the provider's existing measurement and excludes
+endpoint extraction. For local models it also excludes model loading.
+
+FFmpeg seeks within the prepared PCM WAV and writes only the requested
+samples to a temporary WAV, at the same bit depth and sample rate. The
+server removes the temporary clip when the request finishes. Run the
+backend with one process to reuse the local model and enforce one local
+transcription at a time. Gemini has two independent request slots. The API
+returns 429 when the relevant slots are occupied or Gemini reports quota
+exhaustion. Invalid ranges return 422 and unprepared media returns 409.
+
+Hohe and SaarAI keep the established non-overlapping 20-second inference
+chunks inside each requested segment. Each provider reads that segment into
+RAM as float32 audio before decoding, requiring about 64 KB per second for
+the waveform alone. For long recordings, use smaller user-defined ranges
+when runtime, memory or retries matter. Very short clips may have too few
+samples for the feature extractor.
+
+Gemini uploads the extracted clip in SDK-managed chunks and waits
+synchronously for one transcript per request.
+Google documents an eight-hour model limit in verbatim mode and recommends
+background processing for multi-hour recordings. This endpoint stays
+synchronous. Smaller ranges keep requests within practical network,
+quota, and timeout constraints. Set the Gemini API key in the backend
+environment before starting FastAPI. [Gemini transcription guide](https://aistudio.google.com/docs/transcribe)
+
 ## Install on Windows x64
 
 Use Python 3.12 x64 and PowerShell from the repository root. The Windows
