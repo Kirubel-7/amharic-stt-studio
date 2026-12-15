@@ -1,0 +1,185 @@
+# Amharic STT Studio
+
+The Phase 10 transcription engine runs from the Python backend. Select
+`gemini` for cloud transcription or `hohe` and `saarai` for local inference.
+
+## Install on Windows x64
+
+Use Python 3.12 x64 and PowerShell from the repository root. The Windows
+benchmark uses `backend/.venv312` and the PyTorch CUDA 12.8 build.
+
+```powershell
+cd backend
+py -3.12 -m venv .venv312
+$python = ".\.venv312\Scripts\python.exe"
+& $python -m pip install -r requirements-core.txt
+```
+
+For local transcription, install one PyTorch wheel build. The CUDA 12.8
+build is the one used for the benchmark. Choose the CPU build for a machine
+without a compatible NVIDIA setup.
+
+```powershell
+# NVIDIA CUDA 12.8
+& $python -m pip install torch==2.11.0 --index-url https://download.pytorch.org/whl/cu128
+
+# CPU-only alternative
+# & $python -m pip install torch==2.11.0 --index-url https://download.pytorch.org/whl/cpu
+
+& $python -m pip install --only-binary=numpy,kenlm-ex -r requirements-local.txt
+& $python -m pip check
+& $python -c "import kenlm, torch; print(torch.__version__, torch.cuda.is_available())"
+```
+
+The decoder release requires NumPy below 2.0. Use the pinned `kenlm-ex`
+wheel for the `kenlm` module.
+
+See the [PyTorch wheel instructions](https://pytorch.org/get-started/previous-versions/),
+[NumPy release files](https://pypi.org/project/numpy/1.26.4/#files), and
+[KenLM wheel files](https://pypi.org/project/kenlm-ex/0.2.1/#files).
+
+## Install on macOS Apple Silicon
+
+Use a native ARM64 terminal and native Python 3.12 on the M2. Both
+requirements files and PyTorch 2.11.0 resolved for macOS ARM64 using wheels
+only. Installation and inference still need to be verified on the Mac.
+
+```sh
+cd backend
+python3.12 -c 'import platform; assert platform.machine() == "arm64"; print(platform.mac_ver()[0])'
+python3.12 -m venv .venv312
+source .venv312/bin/activate
+python -m pip install -r requirements-core.txt
+python -m pip install torch==2.11.0
+python -m pip install --only-binary=numpy,kenlm-ex,soundfile -r requirements-local.txt
+python -m pip check
+python -c 'import kenlm, numpy, pyctcdecode, soundfile, torch, transformers; print(torch.__version__, "MPS built:", torch.backends.mps.is_built(), "MPS available:", torch.backends.mps.is_available())'
+python -m unittest discover -s tests -v
+```
+
+PyTorch, NumPy and SoundFile publish ARM64 wheels. KenLM-ex 0.2.1 has a
+CPython 3.12 universal2 wheel. Transformers and PyCTCDecode publish
+platform-independent wheels, with native dependencies installed by pip.
+Model operations and memory use still need validation on the M2. Check
+MPS availability on the installed macOS version and start with a short
+16 kHz mono WAV. [PyTorch MPS](https://docs.pytorch.org/docs/2.11/notes/mps.html),
+[PyTorch wheels](https://pypi.org/project/torch/2.11.0/#files),
+[SoundFile wheels](https://pypi.org/project/soundfile/0.14.0/#files),
+[KenLM wheels](https://pypi.org/project/kenlm-ex/0.2.1/#files)
+
+From the activated `backend` environment, replace the example WAV path
+with your own short PCM WAV. This runs both providers twice in one process
+and prints the selected device, model reuse, and timings.
+
+```sh
+audio="/absolute/path/to/short-16k-mono.wav"
+STT_DEVICE=mps python - "$audio" <<'PY'
+import logging
+import sys
+from pathlib import Path
+from app.providers import create_provider
+
+logging.basicConfig(level=logging.INFO)
+for name in ("saarai", "saarai", "hohe", "hohe"):
+    result = create_provider(name).transcribe(Path(sys.argv[1]))
+    print(result)
+PY
+```
+
+Repeat with `STT_DEVICE=cpu` to check CPU inference. If MPS reports an
+unsupported operation or runs out of memory, the request fails with an error.
+Retry the full request on CPU. After both models are cached, repeat with
+`HF_HUB_OFFLINE=1` to verify offline reuse. For Gemini on macOS, use the
+same WAV path and a key from Google AI Studio.
+
+```sh
+printf 'Enter Gemini API key: '
+IFS= read -rs GEMINI_API_KEY
+printf '\n'
+export GEMINI_API_KEY
+python -c 'import sys; from pathlib import Path; from app.providers import create_provider; print(create_provider("gemini").transcribe(Path(sys.argv[1])))' "$audio"
+unset GEMINI_API_KEY
+```
+
+## Verify Gemini in PowerShell
+
+Sign in to [Google AI Studio and create an API key](https://aistudio.google.com/apikey)
+for the project you want to use. Keep the key in your current PowerShell
+session and never commit credentials to Git.
+
+Open PowerShell 7.2 or later at the repository root. With the core backend
+dependencies installed, paste the block below. When prompted, enter the full
+path to a PCM WAV you are authorized to send to Google. Enter the path without
+surrounding quotes. Paths with spaces are supported.
+
+```powershell
+Set-Location backend
+. .\.venv312\Scripts\Activate.ps1
+
+$audioPath = Read-Host "Enter the full path to your PCM WAV file"
+$env:GEMINI_API_KEY = Read-Host "Enter Gemini API key" -MaskInput
+
+python -c "import sys; from pathlib import Path; from app.providers import create_provider; r = create_provider('gemini').transcribe(Path(sys.argv[1])); print(r)" "$audioPath"
+
+Remove-Item Env:GEMINI_API_KEY
+```
+
+On success, the command prints a `TranscriptionResult` containing the Amharic
+transcript, provider ID `gemini-transcribe-1`, audio duration, processing time,
+and token counts when Google returns them.
+
+| Metric | Verified run on `test_10m_13m.wav` |
+| --- | ---: |
+| Audio duration | 180 seconds |
+| Processing time | 9.51 seconds |
+| Input tokens | 4,501 |
+| Output tokens | 1,068 |
+
+- If the provider asks for an API key, rerun the masked prompt in the same
+  PowerShell session.
+- If Gemini reports HTTP 400 for an invalid key, HTTP 401, or HTTP 403, check
+  that you copied the current key and that its project has Gemini API access.
+  [Google AI Studio API key guide](https://aistudio.google.com/docs/api-key)
+- If Gemini reports HTTP 429, check the project's quota and rate limits.
+  Wait for the active limit to reset before retrying.
+  [Gemini API troubleshooting](https://aistudio.google.com/docs/troubleshooting)
+
+## Batch verification
+
+From `backend`, run the contract tests and set the path to your copy of the
+three-minute benchmark WAV. For other inputs, supply a PCM WAV for Gemini
+and 16 kHz mono audio for local ASR.
+
+```powershell
+$python = ".\.venv312\Scripts\python.exe"
+& $python -m unittest discover -s tests -v
+$audio = "C:\path\to\test_10m_13m.wav"
+$transcribe = "import logging, sys; from pathlib import Path; from app.providers import create_provider; logging.basicConfig(level=logging.INFO); r = create_provider(sys.argv[1]).transcribe(Path(sys.argv[2])); print(r.provider, r.duration_seconds, r.processing_seconds, len(r.text)); Path(sys.argv[3]).write_text(r.text, encoding='utf-8')"
+
+New-Item -ItemType Directory -Force exports | Out-Null
+& $python -c $transcribe hohe $audio exports/hohe.txt
+& $python -c $transcribe saarai $audio exports/saarai.txt
+```
+
+The first run downloads missing files for the pinned model revisions into
+the Hugging Face cache.
+After both models are cached, set `$env:HF_HUB_OFFLINE = "1"` before running
+the commands again to verify offline operation. Local providers choose CUDA,
+then MPS, then CPU based on availability. Set `STT_DEVICE` to `cpu`, `cuda`,
+or `mps` to request a specific device. One local model and decoder stay
+loaded per process until the next provider or device switch. Run repeated
+calls in one Python process to exercise reuse. Enable Python INFO logging
+to see the device, whether the model was reused, model load time, inference
+and decoding time, and total request time. The result's
+`processing_seconds` covers inference and decoding.
+
+For Gemini, use a benchmark recording you are authorized to send to Google.
+Enter the API key in the current PowerShell session and run the same command
+with provider `gemini`. The text output is UTF-8 and stays in the ignored
+`exports` directory.
+
+```powershell
+$env:GEMINI_API_KEY = [System.Net.NetworkCredential]::new("", (Read-Host "Gemini API key" -AsSecureString)).Password
+& $python -c $transcribe gemini $audio exports/gemini.txt
+Remove-Item Env:GEMINI_API_KEY
+```

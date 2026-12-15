@@ -1,0 +1,7 @@
+# Install torch separately using the platform instructions in README.md.
+huggingface_hub==2.7.0
+kenlm-ex==0.2.1
+numpy==1.26.4
+pyctcdecode==0.5.0
+soundfile==0.14.0
+transformers==5.27.1
