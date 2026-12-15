@@ -14,7 +14,7 @@ is browser-compatible and a separate playback file otherwise.
 
 Open Prepare without a project or enable **Standalone converter mode** to
 extract WAV, MP3, M4A, or FLAC. YouTube import accepts individual HTTPS video
-links and requires confirmation that you are authorized to download. It uses
+links. Only import media you have permission to download. The importer uses
 a single combined audio/video stream when offered. Playlist, livestream, and
 sign-in workflows are outside this phase. [yt-dlp documentation](https://github.com/yt-dlp/yt-dlp#usage-and-options)
 

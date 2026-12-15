@@ -22,7 +22,6 @@ export function Prepare({ activeId, preparations, update }: {
   const [standaloneSelected, setStandalone] = useState(false)
   const [format, setFormat] = useState<AudioFormat>('wav')
   const [url, setUrl] = useState('')
-  const [authorized, setAuthorized] = useState(false)
   const [dragging, setDragging] = useState(false)
   const fileInput = useRef<HTMLInputElement>(null)
   const standalone = !activeId || standaloneSelected
@@ -63,7 +62,8 @@ export function Prepare({ activeId, preparations, update }: {
 
   function submitUrl(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (authorized && url.trim()) void importMedia(() => importYouTube(url.trim()), 'Retrieving and inspecting YouTube media…')
+    const videoUrl = url.trim()
+    if (videoUrl) void importMedia(() => importYouTube(videoUrl), 'Retrieving and inspecting YouTube media…')
   }
 
   return (
@@ -118,14 +118,10 @@ export function Prepare({ activeId, preparations, update }: {
                 <label className="url-control">
                   <Link2 size={16} aria-hidden="true" />
                   <Input id="video-url" type="url" required placeholder="https://www.youtube.com/watch?v=…" value={url}
-                    onChange={(event) => { setUrl(event.target.value); setAuthorized(false) }} disabled={!!pending} />
+                    onChange={(event) => setUrl(event.target.value)} disabled={!!pending} />
                 </label>
-                <Button type="submit" disabled={!!pending || !url.trim() || !authorized}>Fetch Media</Button>
+                <Button type="submit" disabled={!!pending || !url.trim()}>Fetch Media</Button>
               </div>
-              {url.trim() && <label className="authorization">
-                <input type="checkbox" checked={authorized} disabled={!!pending} onChange={(event) => setAuthorized(event.target.checked)} />
-                I’m authorized to download this media.
-              </label>}
             </form>
           </section>
 
@@ -168,7 +164,7 @@ export function Prepare({ activeId, preparations, update }: {
             {media && <span className="media-duration">{formatDuration(media.duration_seconds)}</span>}
           </div>
           {media ? <MediaPreview key={media.id} media={media} /> :
-            <EmptyState icon={<FileAudio size={25} />} title="No media imported" description="Browse for a file or fetch an authorized YouTube video to preview it here." />}
+            <EmptyState icon={<FileAudio size={25} />} title="No media imported" description="Browse for a file or fetch a YouTube video to preview it here." />}
           {!standalone && media && <div className="preview-footer">
             <span>{conversion ? 'Ready for segmentation' : 'Audio preparation required'}</span>
             {conversion && <Link className="button button-primary" to="/workspace/segment">Proceed to Segment <ArrowRight size={16} /></Link>}

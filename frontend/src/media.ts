@@ -94,7 +94,7 @@ export async function uploadMedia(file: File): Promise<Media> {
 
 export const importYouTube = (url: string) => request<Media>('/youtube', {
   method: 'POST',
-  body: JSON.stringify({ url, authorized: true }),
+  body: JSON.stringify({ url }),
   headers: { 'Content-Type': 'application/json' },
 })
 

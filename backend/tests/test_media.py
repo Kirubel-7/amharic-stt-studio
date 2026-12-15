@@ -47,18 +47,16 @@ class MediaApiTests(unittest.TestCase):
                 "http://youtu.be/abcdefghijk",
             ]:
                 with self.subTest(url=url):
-                    self.assertEqual(self.client.post("/media/youtube", json={"url": url, "authorized": True}).status_code, 422)
+                    self.assertEqual(self.client.post("/media/youtube", json={"url": url}).status_code, 422)
+            self.assertEqual(self.client.post("/media/youtube", json={}).status_code, 422)
             downloader.assert_not_called()
-        self.assertEqual(self.client.post(
-            "/media/youtube", json={"url": "https://youtu.be/abcdefghijk", "authorized": False}
-        ).status_code, 422)
 
     def test_missing_tools_are_reported(self):
         with patch.object(media.shutil, "which", return_value=None), patch.object(media, "find_spec", return_value=None):
             response = self.upload(b"fake file")
             self.assertEqual(response.status_code, 503)
             self.assertIn("ffprobe", response.json()["detail"])
-            response = self.client.post("/media/youtube", json={"url": "https://youtu.be/abcdefghijk", "authorized": True})
+            response = self.client.post("/media/youtube", json={"url": "https://youtu.be/abcdefghijk"})
             self.assertEqual(response.status_code, 503)
             self.assertIn("yt-dlp", response.json()["detail"])
         self.assertEqual(list((self.root / ".staging").iterdir()), [])
@@ -77,7 +75,7 @@ class MediaApiTests(unittest.TestCase):
             patch.object(media.subprocess, "run", side_effect=fail),
         ):
             response = self.client.post("/media/youtube", json={
-                "url": "https://youtu.be/abcdefghijk?si=ignored", "authorized": True,
+                "url": "https://youtu.be/abcdefghijk?si=ignored",
             })
         self.assertEqual(response.status_code, 502)
         self.assertEqual(list((self.root / ".staging").iterdir()), [])

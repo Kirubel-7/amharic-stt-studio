@@ -85,7 +85,6 @@ class WaveformPeaks(BaseModel):
 
 class YouTubeImport(BaseModel):
     url: Annotated[str, Field(max_length=2048)]
-    authorized: Literal[True]
 
 
 def local_only(request: Request) -> None:

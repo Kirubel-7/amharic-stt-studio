@@ -10,7 +10,7 @@ See [interactive schemas](http://127.0.0.1:8000/docs) while FastAPI runs.
 | Method and path | Result |
 | --- | --- |
 | `POST /media/upload?filename=…` | Import an `application/octet-stream` file and return metadata |
-| `POST /media/youtube` | Import a single video from JSON fields `url` and `authorized` |
+| `POST /media/youtube` | Import a single video from the JSON field `url` |
 | `GET /media/{id}` | Inspect media metadata and streams |
 | `POST /media/{id}/convert/{output}` | Prepare `speech` or convert to `wav`, `mp3`, `m4a`, or `flac` |
 | `GET /media/{id}/playback` | Stream a preview with byte-range support |
@@ -21,7 +21,7 @@ Upload and YouTube import return HTTP 201 with the same JSON as metadata.
 Fields include id (UUID), name, source (local or youtube), duration_seconds,
 size_bytes, format, streams, playback_kind, playback_mime and playback_uses_original.
 Streams contain index, kind, codec and optional channels, sample_rate, width and
-height. YouTube requires a single HTTPS video URL and authorized set to true.
+height. YouTube requires a single HTTPS video URL.
 
 Conversion returns media_id, output, format and size_bytes. Prepare speech
 before waveform or transcription requests. Waveform returns interval_ms (20)

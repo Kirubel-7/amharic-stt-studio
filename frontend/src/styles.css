@@ -93,7 +93,7 @@
   .prepare-card { @apply min-w-0 space-y-4 p-5; }
   .prepare-card-heading { @apply flex flex-wrap items-center justify-between gap-2; }
   .prepare-mode { @apply inline-flex min-h-9 cursor-pointer items-center gap-2 rounded-md border border-studio-edge bg-white px-3 py-1.5 text-sm; }
-  .prepare-mode input, .authorization input { @apply accent-studio-teal; }
+  .prepare-mode input { @apply accent-studio-teal; }
   .drop-zone { @apply flex min-h-40 flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-[#b8cbc3] bg-[#edf2ef] p-4 text-center; }
   .drop-zone > svg { @apply mb-1 text-studio-teal; }
   .drop-zone p { @apply text-xs; }
@@ -105,7 +105,6 @@
   .url-control { @apply relative min-w-48 flex-1; }
   .url-control svg { @apply pointer-events-none absolute top-3 left-3 text-studio-muted; }
   .url-control .control { @apply pl-9; }
-  .authorization { @apply mt-3 flex items-center gap-2 text-sm text-studio-muted; }
   .audio-format { @apply max-w-44; }
   .prepare-actions, .preview-footer { @apply flex flex-wrap items-center gap-3 border-t border-studio-edge pt-4; }
   .preview-footer { @apply justify-between text-sm text-studio-muted; }
