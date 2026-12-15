@@ -4,6 +4,7 @@ import subprocess
 import tempfile
 import unittest
 import wave
+from base64 import b64decode
 from pathlib import Path
 from unittest.mock import patch
 from uuid import UUID
@@ -172,6 +173,7 @@ class MediaIntegrationTests(unittest.TestCase):
         preview = self.client.get(f"{url}/playback", headers={"Range": "bytes=0-63"})
         self.assertEqual(preview.status_code, 206)
         self.assertEqual(preview.headers["content-type"], "video/mp4")
+        self.assertEqual(self.client.get(f"{url}/waveform").status_code, 409)
 
         result = self.client.post(f"{url}/convert/speech")
         self.assertEqual(result.status_code, 200, result.text)
@@ -184,6 +186,16 @@ class MediaIntegrationTests(unittest.TestCase):
             self.assertTrue(any(audio.readframes(4000)))
             audio.setpos(44000)
             self.assertFalse(any(audio.readframes(1000)))
+        waveform = self.client.get(f"{url}/waveform")
+        self.assertEqual(waveform.status_code, 200)
+        self.assertEqual(waveform.json()["interval_ms"], 20)
+        peaks = b64decode(waveform.json()["peaks"])
+        self.assertEqual(len(peaks), 300)
+        self.assertFalse(any(peaks[:60]))
+        self.assertTrue(any(peaks[100:200]))
+        self.assertFalse(any(peaks[-30:]))
+        with patch.object(media, "speech_peaks", side_effect=AssertionError("Should use cached peaks")):
+            self.assertEqual(self.client.get(f"{url}/waveform").json(), waveform.json())
         self.assertEqual((media.media_folder(UUID(info["id"])) / "source").read_bytes(), source.read_bytes())
 
     def test_conversion_failure_keeps_original_and_allows_retry(self):

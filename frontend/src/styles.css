@@ -120,6 +120,59 @@
   .media-info h3 { @apply wrap-break-word font-semibold; }
   .media-info p, .media-info ul { @apply text-sm text-studio-muted; }
   .media-info li { @apply flex items-center gap-2 py-0.5; }
+  .segment-content { @apply max-w-[1480px] space-y-4; }
+  .segment-heading { @apply mb-5; }
+  .segment-panel { @apply space-y-3 p-4; }
+  .segment-toolbar { @apply flex flex-wrap items-center justify-between gap-3; }
+  .segment-controls { @apply flex flex-wrap items-center gap-2; }
+  .segment-time { @apply font-mono text-xs whitespace-nowrap text-studio-muted; }
+  .segment-time strong { @apply font-medium text-studio-ink; }
+  .segment-speed, .zoom-controls { @apply inline-flex items-center gap-1 rounded-md border border-studio-edge bg-studio-canvas px-2 text-sm; }
+  .zoom-controls { @apply gap-0 px-0; }
+  .zoom-controls .button { @apply border-transparent bg-transparent px-2; }
+  .segment-speed select { @apply min-h-8 cursor-pointer px-1; }
+  .segment-video { @apply mx-auto max-h-80 w-full rounded-md bg-[#192a29]; }
+  .segment-legend { @apply text-xs text-studio-muted; }
+  .segment-legend .segment-controls > span { @apply inline-flex items-center gap-1.5; }
+  .segment-legend i { @apply size-2.5 rounded-xs border; }
+  .legend-included { @apply border-[#7ba69b] bg-[#e2f3ef]; }
+  .legend-excluded { @apply border-[#a7aea9] bg-[#e8ebe9]; }
+  .legend-selection { @apply border-[#bd8b73] bg-[#ffede2]; }
+  .segment-hint, .segment-wave-status { @apply text-xs text-studio-muted; }
+  .segment-wave-status { @apply flex items-center gap-2; }
+  .segment-wave-status progress { @apply max-w-36; }
+  .wave-viewport { @apply overflow-x-auto rounded-md border border-studio-edge bg-[#f0f4f2]; }
+  .wave-track { @apply relative h-[216px] min-w-full cursor-pointer overflow-hidden select-none; touch-action: pan-y; }
+  .wave-selecting { @apply cursor-crosshair; }
+  .wave-canvas { @apply pointer-events-none absolute top-[53px] h-[145px]; }
+  .wave-tick { @apply pointer-events-none absolute top-2 border-l border-[#cbd7d2] pl-1 font-mono text-[10px] text-studio-muted; }
+  .wave-region, .wave-range { @apply pointer-events-none absolute top-[30px] bottom-3 overflow-hidden border-l; }
+  .wave-region span { @apply block truncate px-2 pt-1 text-[11px] text-studio-muted; }
+  .wave-included { @apply border-[#a6c7bd] bg-[#e2f3ef]; }
+  .wave-excluded { @apply border-[#a7aea9] bg-[#e2e7e4]; }
+  .wave-excluded span { @apply text-[#526460]; }
+  .wave-active { @apply shadow-[inset_0_0_0_2px_#568a7d]; }
+  .wave-range { @apply border-x border-[#ae765b] bg-[#ffddc9]/75; }
+  .wave-playhead { @apply pointer-events-none absolute top-7 bottom-3 z-10 w-px bg-studio-teal; }
+  .wave-playhead::before { content: ""; @apply absolute -left-0.5 -top-0.5 size-1.5 rounded-full bg-studio-teal; }
+  .wave-handle { @apply absolute top-[30px] bottom-3 z-20 w-2.5 -translate-x-1/2 cursor-ew-resize; touch-action: none; }
+  .wave-handle::after { content: ""; @apply absolute top-1.5 left-1/2 h-4 w-1 -translate-x-1/2 rounded-full bg-studio-teal; }
+  .wave-handle-selection::after { @apply bg-[#8c5035]; }
+  .wave-handle:hover::after { @apply w-1.5; }
+  .selection-panel { @apply space-y-3 rounded-md border border-[#ead0c1] bg-[#fff3eb] p-3 text-sm; }
+  .selection-panel select { @apply ml-1 rounded-md border border-studio-edge bg-white px-2 py-1.5; }
+  .segment-list .list-heading { @apply border-b border-studio-edge bg-[#edf2ef] px-4 py-3; }
+  .segment-list .list-heading p { @apply text-xs; }
+  .segment-row { @apply flex flex-wrap items-center justify-between gap-2 border-b border-studio-edge px-4 py-1; }
+  .segment-row-active { @apply bg-[#edf5f2]; }
+  .segment-row-select { @apply flex min-w-0 flex-wrap items-center gap-x-5 gap-y-1 rounded-md py-2 text-left; }
+  .segment-row-select:hover strong { @apply underline; }
+  .segment-row-select strong { @apply text-sm font-medium; }
+  .segment-editor-row { @apply flex flex-wrap items-end gap-3 p-3; }
+  .time-fields { @apply flex flex-wrap items-end gap-2; }
+  .time-fields label { @apply text-xs text-studio-muted; }
+  .time-fields input { @apply mt-0.5 block min-h-9 w-[116px] px-2 py-1 font-mono text-xs; }
+  .time-fields input:disabled { @apply bg-[#eff2f0] opacity-75; }
 }
 
 @keyframes progress-scan {

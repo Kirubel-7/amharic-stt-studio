@@ -10,13 +10,15 @@ import type { Health } from './health'
 import { formatDuration } from './media'
 import type { Media, Preparation } from './media'
 import { Prepare } from './Prepare'
+import { SegmentWorkspace } from './SegmentWorkspace'
+import type { SegmentDraft } from './segments'
 import { Badge, Button, Dialog, EmptyState, Input, Progress } from './ui'
 
 type Project = { id: string; title: string; createdAt: Date }
 
 const steps = [
   { path: 'prepare', label: 'Prepare', title: 'Prepare Media', icon: FileAudio },
-  { path: 'segment', label: 'Segment', title: 'Segment Audio', icon: Scissors, description: 'Audio playback and segment boundaries will be available here.' },
+  { path: 'segment', label: 'Segment', title: 'Segment Audio', icon: Scissors },
   { path: 'review', label: 'Transcribe & Review', title: 'Transcribe & Review', icon: ListChecks, description: 'Provider selection and transcript review will be available here.' },
   { path: 'export', label: 'Export', title: 'Export', icon: ArrowDownToLine, description: 'Transcript preview and file export will be available here.' },
 ]
@@ -35,7 +37,9 @@ export function App() {
   const [projects, setProjects] = useState<Project[]>([])
   const [activeId, setActiveId] = useState<string>()
   const [preparations, setPreparations] = useState<Record<string, Preparation>>({})
+  const [segmentation, setSegmentation] = useState<Record<string, SegmentDraft>>({})
   const active = projects.find((project) => project.id === activeId)
+  const activePreparation = activeId ? preparations[activeId] : undefined
   const { health, retry } = useBackendHealth()
   const navigate = useNavigate()
 
@@ -83,10 +87,16 @@ export function App() {
         <Route path="/workspace" element={<Navigate to="/workspace/prepare" replace />} />
         {steps.map((step) => (
           <Route key={step.path} path={`/workspace/${step.path}`} element={
-            <Workspace active={active} step={step} media={activeId ? preparations[activeId]?.media : undefined}>
+            <Workspace active={active} step={step} media={activePreparation?.media}>
               {step.path === 'prepare'
                 ? <Prepare activeId={activeId} preparations={preparations} update={updatePreparation} />
-                : undefined}
+                : step.path === 'segment' ? <SegmentWorkspace
+                  preparation={activePreparation}
+                  saved={activeId ? segmentation[activeId] : undefined}
+                  onChange={(draft) => {
+                    if (activeId) setSegmentation((previous) => ({ ...previous, [activeId]: draft }))
+                  }}
+                /> : undefined}
             </Workspace>
           } />
         ))}

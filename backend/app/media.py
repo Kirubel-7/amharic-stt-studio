@@ -6,6 +6,9 @@ import shutil
 import subprocess
 import sys
 import time
+import wave
+from array import array
+from base64 import b64encode
 from contextlib import contextmanager
 from importlib.util import find_spec
 from pathlib import Path
@@ -28,6 +31,7 @@ MAX_BYTES = 1024**3
 MAX_DURATION = 4 * 60 * 60
 _operations = BoundedSemaphore(2)
 _publish_lock = Lock()
+_waveform_lock = Lock()
 _loopback = {"127.0.0.1", "localhost", "::1"}
 _input_options = [
     "-protocol_whitelist", "file",
@@ -72,6 +76,11 @@ class Conversion(BaseModel):
     output: Output
     format: AudioFormat
     size_bytes: int
+
+
+class WaveformPeaks(BaseModel):
+    interval_ms: int
+    peaks: str
 
 
 class YouTubeImport(BaseModel):
@@ -340,6 +349,46 @@ def playback(media_id: UUID) -> FileResponse:
 
 def output_format(output: Output) -> AudioFormat:
     return "wav" if output == "speech" else output
+
+
+def speech_peaks(path: Path) -> WaveformPeaks:
+    interval_ms = 20
+    frames_per_peak = 320
+    peaks = bytearray()
+    with wave.open(str(path), "rb") as audio:
+        if (audio.getframerate(), audio.getnchannels(), audio.getsampwidth()) != (16000, 1, 2):
+            raise wave.Error("Expected 16 kHz mono PCM")
+        while block := audio.readframes(frames_per_peak * 128):
+            samples = array("h")
+            samples.frombytes(block)
+            if sys.byteorder != "little":
+                samples.byteswap()
+            for offset in range(0, len(samples), frames_per_peak):
+                window = samples[offset:offset + frames_per_peak]
+                peaks.extend(((min(window) >> 8) & 255, (max(window) >> 8) & 255))
+    return WaveformPeaks(interval_ms=interval_ms, peaks=b64encode(peaks).decode("ascii"))
+
+
+@router.get("/{media_id}/waveform")
+def waveform(media_id: UUID) -> WaveformPeaks:
+    metadata(media_id)
+    folder = media_folder(media_id)
+    prepared = folder / "audio-speech.wav"
+    if not prepared.is_file():
+        raise HTTPException(409, "Prepare transcription audio before opening the waveform.")
+    target = folder / "waveform-v1.json"
+    with _waveform_lock:
+        if target.is_file():
+            return WaveformPeaks.model_validate_json(target.read_text(encoding="utf-8"))
+        with operation_slot(), staging_folder() as temporary:
+            try:
+                peaks = speech_peaks(prepared)
+            except (wave.Error, EOFError) as exc:
+                raise HTTPException(422, "The prepared WAV could not be read.") from exc
+            pending = Path(temporary) / target.name
+            pending.write_text(peaks.model_dump_json(), encoding="utf-8")
+            pending.replace(target)
+        return peaks
 
 
 @router.post("/{media_id}/convert/{output}")
