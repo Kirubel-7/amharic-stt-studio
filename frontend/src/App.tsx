@@ -10,6 +10,7 @@ import type { Health } from './health'
 import { formatDuration } from './media'
 import type { Media, Preparation } from './media'
 import { Prepare } from './Prepare'
+import { ExportWorkspace } from './ExportWorkspace'
 import { ReviewWorkspace } from './ReviewWorkspace'
 import { createReviewStore } from './reviewStore'
 import { SegmentWorkspace } from './SegmentWorkspace'
@@ -26,7 +27,7 @@ const steps = [
   { path: 'prepare', label: 'Prepare', title: 'Prepare Media', icon: FileAudio },
   { path: 'segment', label: 'Segment', title: 'Segment Audio', icon: Scissors },
   { path: 'review', label: 'Transcribe & Review', title: 'Transcribe & Review', icon: ListChecks },
-  { path: 'export', label: 'Export', title: 'Export', icon: ArrowDownToLine, description: 'Transcript preview and file export will be available here.' },
+  { path: 'export', label: 'Export', title: 'Export', icon: ArrowDownToLine, description: 'Open a project to prepare a document.' },
 ]
 
 function HealthBadge({ health }: { health: Health }) {
@@ -78,7 +79,7 @@ export function App() {
       const media = preparations[project.id]?.media
       const content = projectContent(project.title, media, source,
         saves.content(project.id)?.default_provider ?? 'saarai', saves.content(project.id)?.media_id ?? null)
-      if (content) saves.update(project.id, content)
+      if (content) saves.update(project.id, { ...content, document: saves.content(project.id)?.document })
     }
   }, [projects, preparations, review, saves])
 
@@ -177,7 +178,7 @@ export function App() {
                   }}
                 /> : step.path === 'review'
                   ? <ReviewWorkspace projectId={activeId} preparation={activePreparation} store={reviewStore} />
-                  : undefined}
+                  : activeId ? <ExportWorkspace key={activeId} id={activeId} saves={saves} /> : undefined}
             </Workspace>
           } />
         ))}

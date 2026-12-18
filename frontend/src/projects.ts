@@ -3,8 +3,9 @@ import type { Provider, Transcript } from './transcription'
 import type { ProjectReview, ReviewState } from './reviewStore'
 
 export type StoredSegment = { id: string; start_ms: number; end_ms: number; included: boolean; provider: Provider | null; transcript: Transcript | null; corrected_text?: string | null; review_state?: ReviewState | null }
-export type ProjectRecord = { id: string; title: string; created_at: string; updated_at: string; revision: number; media_id: string | null; default_provider: Provider; segments: StoredSegment[] }
-export type ProjectContent = Pick<ProjectRecord, 'title' | 'media_id' | 'default_provider' | 'segments'>
+export type DocumentSettings = { title: string; author: string; inclusion: 'reviewed' | 'all'; timestamps: boolean; format: 'txt' | 'md' | 'docx' }
+export type ProjectRecord = { id: string; title: string; created_at: string; updated_at: string; revision: number; media_id: string | null; default_provider: Provider; segments: StoredSegment[]; document?: DocumentSettings }
+export type ProjectContent = Pick<ProjectRecord, 'title' | 'media_id' | 'default_provider' | 'segments' | 'document'>
 export type SaveState = 'Saving' | 'Saved' | 'Save failed'
 
 // Review and preparation state can arrive in separate React renders during
@@ -80,7 +81,7 @@ export function createSaveQueue(send: (id: string, revision: number, content: Pr
   }
   return {
     initialize(record: ProjectRecord) {
-      const content = { title: record.title, media_id: record.media_id, default_provider: record.default_provider, segments: record.segments }
+      const content = { title: record.title, media_id: record.media_id, default_provider: record.default_provider, segments: record.segments, document: record.document }
       items.set(record.id, { revision: record.revision, desired: content, saved: JSON.stringify(content), running: false, failed: false, conflict: false, state: 'Saved' })
       notify()
     },
@@ -97,6 +98,10 @@ export function createSaveQueue(send: (id: string, revision: number, content: Pr
     },
     get(id: string) { const item = items.get(id); return item && { state: item.state, error: item.error, conflict: item.conflict } },
     content(id: string) { return items.get(id)?.desired },
+    exportRevision(id: string) {
+      const item = items.get(id)
+      return item?.state === 'Saved' && !this.dirty(id) ? item.revision : undefined
+    },
     dirty(id: string) { const item = items.get(id); return !!item && (item.running || item.failed || JSON.stringify(item.desired) !== item.saved) },
     dirtyAny() { return [...items.keys()].some((id) => this.dirty(id)) },
     subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener) } },

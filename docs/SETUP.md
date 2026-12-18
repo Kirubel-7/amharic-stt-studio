@@ -5,6 +5,11 @@ from their own paths. Examples assume you start in the repository root.
 Setup installs project dependencies, runs tests and builds the frontend.
 It does not start servers, change system settings or download speech models.
 
+For existing installations, rerun setup to install `python-docx==1.2.0`
+from the core requirements and restart the backend. Word export works
+without Microsoft Office. For consistent Amharic display, install Noto
+Sans Ethiopic on the computer opening the DOCX. Fonts are not embedded.
+
 ## Prerequisites by platform
 
 Use native 64-bit Python 3.12 and Node.js 22.12 or later (22.x recommended)

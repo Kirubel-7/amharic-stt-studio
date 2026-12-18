@@ -4,6 +4,7 @@ import { setTimeout } from 'node:timers'
 import { createSaveQueue, projectContent } from '../src/projects.ts'
 import { createReviewStore } from '../src/reviewStore.ts'
 import { createSegmentDraft } from '../src/segments.ts'
+import { preview } from '../src/preview.ts'
 
 const content = (title) => ({ title, media_id: null, default_provider: 'saarai', segments: [] })
 const record = (id, revision, title) => ({ ...content(title), id, revision, created_at: '', updated_at: '' })
@@ -51,6 +52,7 @@ test('saves rapid edits in order with the latest acknowledged revision', async (
   queue.initialize(record('a', 1, 'initial'))
   queue.update('a', content('first'))
   queue.update('a', content('second'))
+  assert.equal(queue.exportRevision('a'), undefined)
   assert.equal(queue.get('a').state, 'Saving')
   assert.equal(calls.length, 1)
   deferred.shift()(record('a', 2, 'first'))
@@ -61,6 +63,7 @@ test('saves rapid edits in order with the latest acknowledged revision', async (
   await tick()
   assert.equal(queue.get('a').state, 'Saved')
   assert.equal(queue.dirtyAny(), false)
+  assert.equal(queue.exportRevision('a'), 3)
 })
 
 test('failed saves preserve changes and retry, independently per project', async () => {
@@ -97,5 +100,25 @@ test('conflicts remain unsaved and cannot be overwritten by retry', async () => 
   await tick()
   assert.equal(calls, 1)
   assert.equal(queue.get('a').conflict, true)
+  assert.equal(queue.exportRevision('a'), undefined)
   assert.equal(queue.dirtyAny(), true)
+})
+
+test('preview filters on inclusion, review and transcript and keeps empty corrections', () => {
+  const base = { included: true, transcript: { text: 'ሰላም' }, review_state: 'reviewed', start_ms: 1000, end_ms: 2000 }
+  const project = { title: 'Title', segments: [
+    { ...base, id: 'b', corrected_text: '' },
+    { ...base, id: 'a', start_ms: 0, end_ms: 1000, corrected_text: 'ዓለም' },
+    { ...base, id: 'c', included: false }, { ...base, id: 'd', transcript: null },
+    { ...base, id: 'e', review_state: 'in_review', start_ms: 3000, end_ms: 4000 },
+  ] }
+  const options = { title: '', author: ' ', inclusion: 'reviewed', timestamps: true }
+  const doc = preview(project, options)
+  assert.deepEqual(doc.sections.map(s => s.text), ['ዓለም', ''])
+  assert.equal(doc.missing, 1)
+  assert.equal(doc.unreviewed, 1)
+  assert.equal(doc.author, '')
+  assert.equal(doc.title, 'Title')
+  assert.equal(doc.sections[1].label, '00:00:01.000 – 00:00:02.000')
+  assert.equal(preview(project, { ...options, inclusion: 'all' }).sections[2].text, 'ሰላም')
 })

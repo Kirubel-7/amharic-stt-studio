@@ -12,6 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from .media import local_only, metadata
+from .documents import Settings, download
 
 DATABASE = Path(__file__).resolve().parents[2] / "data" / "projects.sqlite3"
 router = APIRouter(prefix="/projects", dependencies=[Depends(local_only)])
@@ -64,6 +65,7 @@ class Segment(StrictModel):
 
 
 class ProjectContent(StrictModel):
+    document: Settings | None = None
     title: Name
     media_id: UUID | None = None
     default_provider: Provider = "saarai"
@@ -106,11 +108,14 @@ def connect():
 def initialize():
     DATABASE.parent.mkdir(parents=True, exist_ok=True)
     with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
         db.execute("""CREATE TABLE IF NOT EXISTS projects (
             id TEXT PRIMARY KEY, title TEXT NOT NULL, created_at TEXT NOT NULL,
             updated_at TEXT NOT NULL, revision INTEGER NOT NULL,
             media_id TEXT, default_provider TEXT NOT NULL, segments TEXT NOT NULL
         )""")
+        if "document" not in {row["name"] for row in db.execute("PRAGMA table_info(projects)")}:
+            db.execute("ALTER TABLE projects ADD COLUMN document TEXT")
 
 
 def now():
@@ -118,7 +123,8 @@ def now():
 
 
 def serialize(row):
-    return {**dict(row), "segments": json.loads(row["segments"])}
+    return {**dict(row), "segments": json.loads(row["segments"]),
+            "document": json.loads(row["document"]) if row["document"] else Settings(title=row["title"]).model_dump()}
 
 
 def validate_media(content):
@@ -134,10 +140,11 @@ def create_project(body: CreateProject):
     validate_media(body)
     project_id, timestamp = str(uuid4()), now()
     with connect() as db:
-        db.execute("INSERT INTO projects VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        db.execute("INSERT INTO projects VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                    (project_id, body.title, timestamp, timestamp, 1,
                     str(body.media_id) if body.media_id else None, body.default_provider,
-                    json.dumps([s.model_dump(mode="json") for s in body.segments], ensure_ascii=False)))
+                    json.dumps([s.model_dump(mode="json") for s in body.segments], ensure_ascii=False),
+                    body.document.model_dump_json() if body.document else None))
         row = db.execute("SELECT * FROM projects WHERE id = ?", (project_id,)).fetchone()
     return serialize(row)
 
@@ -180,8 +187,18 @@ def update_project(project_id: UUID, body: UpdateProject):
                 segment["corrected_text"] = None
                 segment["review_state"] = None
         db.execute("""UPDATE projects SET title=?, updated_at=?, revision=revision+1,
-                   media_id=?, default_provider=?, segments=? WHERE id=? AND revision=?""",
+                   media_id=?, default_provider=?, segments=?, document=COALESCE(?, document)
+                   WHERE id=? AND revision=?""",
                    (body.title, now(), str(body.media_id) if body.media_id else None, body.default_provider,
-                    json.dumps(segments, ensure_ascii=False), str(project_id), body.revision))
+                    json.dumps(segments, ensure_ascii=False), body.document.model_dump_json() if body.document else None,
+                    str(project_id), body.revision))
         row = db.execute("SELECT * FROM projects WHERE id = ?", (str(project_id),)).fetchone()
     return serialize(row)
+
+
+@router.get("/{project_id}/export")
+def export_project(project_id: UUID, revision: int):
+    project = get_project(project_id)
+    if project["revision"] != revision:
+        raise HTTPException(409, "Project changed. Reopen the latest revision before downloading.")
+    return download(project)
