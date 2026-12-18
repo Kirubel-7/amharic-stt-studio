@@ -46,6 +46,8 @@ class Segment(StrictModel):
     included: bool
     provider: Provider | None = None
     transcript: Transcript | None = None
+    corrected_text: str | None = None
+    review_state: Literal["transcribed", "in_review", "reviewed"] | None = None
 
     @model_validator(mode="after")
     def check_segment(self):
@@ -54,6 +56,10 @@ class Segment(StrictModel):
         if self.transcript and (self.transcript.segment_id != self.id or
                 self.transcript.start_ms != self.start_ms or self.transcript.end_ms != self.end_ms):
             raise ValueError("Transcript must match its segment and boundaries")
+        if not self.transcript and (self.corrected_text is not None or self.review_state is not None):
+            raise ValueError("Review requires a transcript")
+        if self.transcript and self.review_state is None:
+            self.review_state = "transcribed"
         return self
 
 
@@ -171,6 +177,8 @@ def update_project(project_id: UUID, body: UpdateProject):
                      prior["start_ms"] != segment["start_ms"] or prior["end_ms"] != segment["end_ms"]) and
                     segment["transcript"] == prior.get("transcript")):
                 segment["transcript"] = None
+                segment["corrected_text"] = None
+                segment["review_state"] = None
         db.execute("""UPDATE projects SET title=?, updated_at=?, revision=revision+1,
                    media_id=?, default_provider=?, segments=? WHERE id=? AND revision=?""",
                    (body.title, now(), str(body.media_id) if body.media_id else None, body.default_provider,

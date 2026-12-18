@@ -5,7 +5,8 @@
 At backend startup, SQLite initializes `data/projects.sqlite3`. The
 `projects` table stores an ID, title, creation and update timestamps,
 revision, media ID, default provider and JSON segments. Segment records
-include bounds, inclusion, provider override and optional transcript metadata.
+include bounds, inclusion, provider override, optional original transcript
+metadata, corrected text and review state.
 Files remain in `data/media`. Each update is transactional and checks the
 revision before committing. The ignored `data/` directory also covers SQLite
 journal and sidecar files. The frontend saves project changes through this API.
@@ -80,8 +81,12 @@ active request finish and release the queued rows. Busy and failed requests can
 be retried, and changing providers leaves the previous transcript intact.
 Replacing a transcript requires confirmation.
 
-The source player seeks within the selected segment. The transcript is read-only
-and stays with the draft across navigation. Changing a boundary invalidates
+The source player seeks within the selected segment and offers playback speed
+control. The original transcript remains separate from human corrections.
+Editing moves a transcript to in review, and a user can mark it reviewed or
+restore the original after confirmation. Successful re-transcription replaces
+the original and clears the correction. Failed requests keep the previous
+text and review state. Changing a boundary invalidates
 that segment's result. Replacing the recording starts a new review list.
 Completed results are restored on reopening. Active requests are not persisted.
 

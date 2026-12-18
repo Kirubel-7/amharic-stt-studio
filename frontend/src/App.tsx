@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { Link, NavLink, Navigate, Route, Routes, useNavigate } from 'react-router'
 import {
@@ -71,7 +71,7 @@ export function App() {
     window.addEventListener('beforeunload', warn)
     return () => window.removeEventListener('beforeunload', warn)
   }, [saves])
-  useEffect(() => {
+  useLayoutEffect(() => {
     for (const project of projects) {
       if (!loaded.current.has(project.id)) continue
       const source = review.projects[project.id]
@@ -94,7 +94,8 @@ export function App() {
       reviewStore.restore(record.id, { mediaId: media.id, segments, defaultProvider: record.default_provider,
         overrides: Object.fromEntries(record.segments.filter((segment) => segment.provider).map((segment) => [segment.id, segment.provider!])),
         entries: Object.fromEntries(record.segments.filter((segment) => segment.transcript).map((segment) =>
-          [segment.id, { result: { ...segment.transcript!, projectId: record.id } }])) })
+          [segment.id, { result: { ...segment.transcript!, projectId: record.id },
+            correctedText: segment.corrected_text ?? null, reviewState: segment.review_state ?? 'transcribed' }])) })
     }
     saves.initialize(record)
     loaded.current.add(record.id)

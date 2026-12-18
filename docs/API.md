@@ -19,7 +19,11 @@ returns 422. The response includes the UUID `id`, UTC `created_at` and
 
 Each segment has a unique string `id`, integer `start_ms` and `end_ms`,
 boolean `included`, optional provider override `provider`, and optional
-`transcript`. Segments must be ordered, non-overlapping and within the
+`transcript`. Optional `corrected_text` holds human edits separately from
+the original transcript text. Optional `review_state` is `transcribed`,
+`in_review`, or `reviewed`. Both are null without a transcript. Older
+records without these fields are interpreted as uncorrected and transcribed.
+Segments must be ordered, non-overlapping and within the
 associated media duration. A transcript contains the transcription endpoint's
 response fields and must match the project media, segment ID and boundaries.
 Send a null transcript after changing its media or boundaries. Unknown

@@ -28,6 +28,22 @@ test('new and restored projects wait for a complete media and review state befor
   assert.equal(ready.segments[0].end_ms, 1000)
 })
 
+test('project snapshots keep original text and corrected text separately', async () => {
+  const media = { id: 'media-1' }
+  const store = createReviewStore(async (request) => ({ ...request, model: 'model', text: 'original',
+    duration_seconds: 1, processing_seconds: 0.2, input_tokens: null, output_tokens: null }))
+  store.setSource('a', media.id, createSegmentDraft(media.id, 1000).segments)
+  const segment = store.getSnapshot().projects.a.segments[0]
+  await store.start('a', [segment.id])
+  store.edit('a', segment.id, 'ሰላም')
+  store.markReviewed('a', segment.id)
+  const saved = projectContent('A', media, store.getSnapshot().projects.a, 'saarai').segments[0]
+  assert.equal(saved.transcript.text, 'original')
+  assert.equal(saved.corrected_text, 'ሰላም')
+  assert.equal(saved.review_state, 'reviewed')
+  assert.equal('projectId' in saved.transcript, false)
+})
+
 test('saves rapid edits in order with the latest acknowledged revision', async () => {
   const calls = []
   const deferred = []
