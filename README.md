@@ -10,7 +10,8 @@ the selected audio to Google. You can also convert media without a project.
 ## Get started
 
 The internal alpha targets Windows 11 x64, Apple Silicon macOS and Ubuntu
-24.04 x86-64. Windows has been tested. Mac and Ubuntu runtime checks are pending.
+24.04 x86-64. Windows and Ubuntu CPU compatibility have been tested.
+macOS M2 runtime verification is pending.
 
 Install native Python 3.12, Node.js 22.12+ with npm 10+, FFmpeg and FFprobe.
 See [platform setup](docs/SETUP.md) for prerequisites and troubleshooting.

@@ -54,7 +54,13 @@ Run `sh scripts/setup.sh` as the project user. Linux selects the
 Direct requirements have compatible Python 3.12 wheel listings for Linux
 x86-64, including [KenLM-ex](https://pypi.org/project/kenlm-ex/0.2.1/#files).
 This checks packaging metadata only. Full dependency resolution, native
-imports, builds and inference still need testing on Ubuntu.
+Ubuntu 24.04 x86-64 CPU compatibility has been verified through a clean
+installation, SSH tunnel access, media preparation, segmentation and
+transcription. On a VPS with 6 vCPUs and 11 GiB RAM, an approximately
+10-second segment took 103 seconds cold and 4 seconds warm with Hohe,
+200 seconds cold and 4 seconds warm with SaarAI, and 6 seconds with Gemini.
+Cold runs included initial model downloads and loading. These timings are
+observations from that test and will vary by machine and network.
 
 Check `df -h . "$HOME"`, `free -h` and `nproc` first. Allow several GiB
 for packages and caches plus space for model weights, sources, temporary
@@ -73,6 +79,9 @@ clip and monitor resource use. Do not change existing services or firewall rules
   NumPy stays below 2 for the decoder. The kenlm-ex wheel provides kenlm.
   If pip reports no matching wheel, check the interpreter, architecture,
   package index and network before changing any pins.
+- If pip reports a hash mismatch, setup retries the installation once without
+  using the pip cache. Hash verification remains enabled and the existing
+  cache is left intact. A second failure stops setup for investigation.
 - The committed frontend lockfile is compared with npm's installed lock
   and top-level dependency tree. Missing or stale dependencies trigger
   `npm ci` with development dependencies. This replaces node_modules.

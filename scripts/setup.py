@@ -26,6 +26,23 @@ def run(label, *args, cwd=BACK, capture=False):
     return (result.stdout or "").strip()
 
 
+def pip_install(label, *args):
+    for attempt in range(2):
+        command = list(args) + (["--no-cache-dir"] if attempt else [])
+        result = subprocess.run(command, cwd=BACK, stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, text=True, encoding="utf-8",
+                                errors="replace")
+        print(result.stdout, end="")
+        if result.returncode == 0:
+            return
+        mismatch = "THESE PACKAGES DO NOT MATCH THE HASHES" in result.stdout.upper()
+        if attempt == 0 and mismatch:
+            print(f"{label} encountered a hash mismatch. Retrying once without the pip cache.")
+            continue
+        suffix = " after retrying without the pip cache" if attempt else ""
+        raise RuntimeError(f"{label} failed{suffix} (exit {result.returncode}).")
+
+
 def prerequisites():
     system = platform.system()
     machine = platform.machine().lower()
@@ -106,9 +123,9 @@ def python_packages(args):
         if not installed:
             index = [] if build == "native" else ["--index-url", f"https://download.pytorch.org/whl/{build}"]
             print("Installing PyTorch", expected)
-            run("PyTorch installation", *pip, "install", "--only-binary=:all:", f"torch=={expected}", *index)
+            pip_install("PyTorch installation", *pip, "install", "--only-binary=:all:", f"torch=={expected}", *index)
         print("Checking core, local and media requirements")
-        run("Python dependencies", *pip, "install", "-q", "--only-binary=:all:", *requirements)
+        pip_install("Python dependencies", *pip, "install", "-q", "--only-binary=:all:", *requirements)
     run("Python consistency", *pip, "check")
     run("Package verification", PYTHON, "-I", "-c", """
 import importlib.metadata as metadata, pathlib, sys
