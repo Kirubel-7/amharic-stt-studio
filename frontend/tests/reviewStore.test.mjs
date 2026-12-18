@@ -20,6 +20,40 @@ function fixture() {
   return { store, requests }
 }
 
+test('corrections, review and restoration retain the original and survive failed replacement', async () => {
+  const { store, requests } = fixture()
+  let run = store.start('project-a', ['first'])
+  requests[0].resolve(transcript(requests[0].request, 'original'))
+  await run
+  store.markReviewed('project-a', 'first')
+  assert.equal(reviewStatus(project(store).entries.first), 'reviewed')
+  store.edit('project-a', 'first', 'ሰላም')
+  assert.equal(reviewStatus(project(store).entries.first), 'in_review')
+  assert.equal(project(store).entries.first.result.text, 'original')
+  store.markReviewed('project-a', 'first')
+  run = store.start('project-a', ['first'], true)
+  store.edit('project-a', 'first', 'blocked while busy')
+  requests[1].reject(new Error('failed'))
+  await run
+  assert.equal(project(store).entries.first.correctedText, 'ሰላም')
+  assert.equal(project(store).entries.first.reviewState, 'reviewed')
+  const omitted = source()
+  omitted[0].included = false
+  store.setSource('project-a', 'media-a', omitted)
+  store.setSource('project-a', 'media-a', source())
+  assert.equal(project(store).entries.first.correctedText, 'ሰላም')
+  store.restoreOriginal('project-a', 'first')
+  assert.equal(project(store).entries.first.correctedText, null)
+  assert.equal(project(store).entries.first.reviewState, 'in_review')
+  store.edit('project-a', 'first', 'new correction')
+  run = store.start('project-a', ['first'], true)
+  requests[2].resolve(transcript(requests[2].request, 'new AI'))
+  await run
+  assert.equal(project(store).entries.first.correctedText, null)
+  assert.equal(project(store).entries.first.reviewState, 'transcribed')
+  assert.equal(project(store).entries.first.result.text, 'new AI')
+})
+
 test('queues chronologically, honors overrides, excludes omitted regions and blocks duplicate submissions', async () => {
   const { store, requests } = fixture()
   store.setOverride('project-a', 'second', 'hohe')

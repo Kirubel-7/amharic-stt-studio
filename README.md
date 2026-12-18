@@ -40,8 +40,7 @@ to stop both services.
 
 ## Alpha limitations
 
-Projects, segments and transcripts are saved locally. Transcripts are read-only.
-Human correction and project export are
+Projects, segments and reviewed transcripts are saved locally. Project export is
 planned. Imports are limited to 1 GiB and four hours. Keep both servers on
 loopback for private testing.
 

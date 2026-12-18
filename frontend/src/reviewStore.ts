@@ -3,12 +3,15 @@ import type { Provider, Transcript, TranscriptionRequest } from './transcription
 
 type Job = { request: TranscriptionRequest; state: 'queued' | 'transcribing' }
 type SavedTranscript = Transcript & { projectId: string }
+export type ReviewState = 'transcribed' | 'in_review' | 'reviewed'
 
 export type ReviewEntry = {
   result?: SavedTranscript
   error?: string
   job?: Job
   outdated?: boolean
+  correctedText?: string | null
+  reviewState?: ReviewState
 }
 
 export type Batch = {
@@ -33,7 +36,7 @@ export type ProjectReview = {
 }
 
 export function reviewStatus(entry: ReviewEntry | undefined) {
-  return entry?.job?.state ?? (entry?.error ? 'failed' : entry?.result ? 'transcribed' : 'pending')
+  return entry?.job?.state ?? (entry?.error ? 'failed' : entry?.result ? entry.reviewState ?? 'transcribed' : 'pending')
 }
 
 export function createReviewStore(send: (request: TranscriptionRequest) => Promise<Transcript>) {
@@ -119,7 +122,8 @@ export function createReviewStore(send: (request: TranscriptionRequest) => Promi
       batch = snapshot.active!
       if (!stillCurrent(request)) batch = { ...batch, skipped: batch.skipped + 1 }
       else if (result) {
-        updateEntry(projectId, id, { job: undefined, error: undefined, outdated: false, result: { ...result, projectId } })
+        updateEntry(projectId, id, { job: undefined, error: undefined, outdated: false, result: { ...result, projectId },
+          correctedText: null, reviewState: 'transcribed' })
         batch = { ...batch, succeeded: batch.succeeded + 1 }
       } else {
         updateEntry(projectId, id, { job: undefined, error })
@@ -143,6 +147,21 @@ export function createReviewStore(send: (request: TranscriptionRequest) => Promi
       return () => { listeners.delete(notify) }
     },
     setSource,
+    edit(projectId: string, id: string, text: string) {
+      const entry = snapshot.projects[projectId]?.entries[id]
+      if (!entry?.result || entry.job) return
+      updateEntry(projectId, id, { correctedText: text, reviewState: 'in_review' })
+    },
+    markReviewed(projectId: string, id: string) {
+      const entry = snapshot.projects[projectId]?.entries[id]
+      if (!entry?.result || entry.job) return
+      updateEntry(projectId, id, { reviewState: 'reviewed' })
+    },
+    restoreOriginal(projectId: string, id: string) {
+      const entry = snapshot.projects[projectId]?.entries[id]
+      if (!entry?.result || entry.job) return
+      updateEntry(projectId, id, { correctedText: null, reviewState: 'in_review' })
+    },
     setDefault(projectId: string, provider: Provider) {
       update(projectId, { defaultProvider: provider })
     },

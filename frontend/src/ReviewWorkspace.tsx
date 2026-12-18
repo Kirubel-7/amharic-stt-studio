@@ -12,6 +12,7 @@ import { Badge, Button, Dialog, EmptyState, Progress } from './ui'
 
 const statusLabels = {
   pending: 'Pending', queued: 'Queued', transcribing: 'Transcribing', transcribed: 'Transcribed', failed: 'Failed',
+  in_review: 'In review', reviewed: 'Reviewed',
 }
 
 export function ReviewWorkspace({ projectId, preparation, store }: {
@@ -41,6 +42,8 @@ function ReviewEditor({ store, projectId, snapshot, video }: {
   const [viewId, setViewId] = useState<string>()
   const [checked, setChecked] = useState<string[]>([])
   const [confirm, setConfirm] = useState<string[]>()
+  const [showOriginal, setShowOriginal] = useState(false)
+  const [confirmRestore, setConfirmRestore] = useState(false)
   const project = snapshot.projects[projectId]
   const active = snapshot.active?.projectId === projectId ? snapshot.active : undefined
   const included = project.segments.filter(({ included }) => included)
@@ -51,6 +54,8 @@ function ReviewEditor({ store, projectId, snapshot, video }: {
   const selectedIds = included.filter(({ id }) => checked.includes(id)).map(({ id }) => id)
   const pendingIds = included.filter(({ id }) => reviewStatus(project.entries[id]) === 'pending').map(({ id }) => id)
   const completed = included.filter(({ id }) => project.entries[id]?.result).length
+  const reviewed = included.filter(({ id }) => project.entries[id]?.result && project.entries[id]?.reviewState === 'reviewed').length
+  const selectedIndex = included.indexOf(selected)
   const busy = !!snapshot.active
 
   function submit(ids: string[]) {
@@ -74,7 +79,8 @@ function ReviewEditor({ store, projectId, snapshot, video }: {
     </section> : <div className="review-grid">
       <aside className="panel review-sidebar" aria-label="Included segments">
         <div className="review-list-heading">
-          <h2>Segments</h2><p>{completed} of {included.length} transcribed</p>
+          <h2>Segments</h2><p>{completed} of {included.length} transcribed · {reviewed} of {included.length} reviewed</p>
+          <Progress value={included.length ? reviewed * 100 / included.length : 0} label="Reviewed segments" />
         </div>
         <ul className="review-list">
           {included.map((segment, index) => {
@@ -84,7 +90,9 @@ function ReviewEditor({ store, projectId, snapshot, video }: {
                 onChange={(event) => setChecked(event.target.checked
                   ? [...checked, segment.id] : checked.filter((id) => id !== segment.id))} />
               <button type="button" aria-pressed={segment.id === selected.id} onClick={() => setViewId(segment.id)}>
-                <span><strong>Segment {index + 1}</strong> <Badge tone={state === 'failed' ? 'warning' : state === 'transcribed' ? 'success' : 'neutral'}>{statusLabels[state]}</Badge></span>
+                <span><strong>Segment {index + 1}</strong> <Badge tone={state === 'failed' ? 'warning' : state === 'reviewed' ? 'success' : 'neutral'}>{statusLabels[state]}</Badge></span>
+                {project.entries[segment.id]?.result && ['failed', 'queued', 'transcribing'].includes(state) &&
+                  <span>Review: {statusLabels[project.entries[segment.id].reviewState ?? 'transcribed']}</span>}
                 <span className="segment-time">{timestamp(segment.startMs)} – {timestamp(segment.endMs)}</span>
                 <span className="segment-time">Duration {timestamp(segment.endMs - segment.startMs)}</span>
               </button>
@@ -99,6 +107,10 @@ function ReviewEditor({ store, projectId, snapshot, video }: {
         </div>
       </aside>
       <div className="review-detail">
+        <div className="segment-toolbar">
+          <Button disabled={selectedIndex <= 0} onClick={() => { setViewId(included[selectedIndex - 1].id); setShowOriginal(false) }}>Previous segment</Button>
+          <Button disabled={selectedIndex >= included.length - 1} onClick={() => { setViewId(included[selectedIndex + 1].id); setShowOriginal(false) }}>Next segment</Button>
+        </div>
         <section className="panel review-card review-providers" aria-label="Transcription provider">
           <div className="review-provider-field">
             <label className="field-label" htmlFor="project-provider">Project provider</label>
@@ -133,7 +145,18 @@ function ReviewEditor({ store, projectId, snapshot, video }: {
               {entry.error || entry.job ? 'Previous transcript · ' : 'Machine-generated · '}
               {providerLabels[entry.result.provider]} · {entry.result.model}
             </p>
-            <div className="review-transcript" lang="am" dir="auto">{entry.result.text || 'No speech was returned.'}</div>
+            <div className="segment-toolbar">
+              <Button aria-pressed={showOriginal} onClick={() => setShowOriginal(!showOriginal)}>
+                {showOriginal ? 'Edit transcript' : 'View original AI transcript'}
+              </Button>
+              <Button disabled={!!entry.job || entry.correctedText == null} onClick={() => setConfirmRestore(true)}>Restore Original</Button>
+              <Button primary disabled={!!entry.job || entry.reviewState === 'reviewed'} onClick={() => store.markReviewed(projectId, selected.id)}>Mark as Reviewed</Button>
+            </div>
+            {showOriginal
+              ? <div className="review-transcript" lang="am" dir="auto">{entry.result.text}</div>
+              : <textarea className="review-transcript review-editor" lang="am" dir="auto" aria-label="Corrected transcript"
+                disabled={!!entry.job} value={entry.correctedText ?? entry.result.text}
+                onChange={(event) => store.edit(projectId, selected.id, event.target.value)} />}
             <p className="review-result-meta">Audio {entry.result.duration_seconds.toFixed(3)} s · Processing {entry.result.processing_seconds.toFixed(2)} s
               {entry.result.input_tokens != null && ` · Input tokens ${entry.result.input_tokens.toLocaleString()}`}
               {entry.result.output_tokens != null && ` · Output tokens ${entry.result.output_tokens.toLocaleString()}`}
@@ -146,10 +169,17 @@ function ReviewEditor({ store, projectId, snapshot, video }: {
       </div>
     </div>}
     {confirm && <Dialog title="Replace existing transcripts?" onClose={() => setConfirm(undefined)}>
-      <p className="dialog-description">Successful requests will replace the machine-generated text for the selected segments. Failed requests keep the previous result.</p>
+      <p className="dialog-description">Successful requests will replace the existing transcripts and any human corrections. Failed requests keep the previous text and review state.</p>
       <div className="dialog-actions">
         <Button onClick={() => setConfirm(undefined)}>Cancel</Button>
         <Button primary onClick={() => { void store.start(projectId, confirm, true); setConfirm(undefined) }}>Confirm Re-transcription</Button>
+      </div>
+    </Dialog>}
+    {confirmRestore && selected && <Dialog title="Restore original transcript?" onClose={() => setConfirmRestore(false)}>
+      <p className="dialog-description">Your corrections for this segment will be replaced by the original AI transcript.</p>
+      <div className="dialog-actions">
+        <Button onClick={() => setConfirmRestore(false)}>Cancel</Button>
+        <Button primary onClick={() => { store.restoreOriginal(projectId, selected.id); setConfirmRestore(false); setShowOriginal(false) }}>Restore Original</Button>
       </div>
     </Dialog>}
   </main>

@@ -11,6 +11,7 @@ export function SegmentPlayback({ segment, video }: { segment: Segment; video: b
   const [playing, setPlaying] = useState(false)
   const [showVideo, setShowVideo] = useState(false)
   const [error, setError] = useState('')
+  const [speed, setSpeed] = useState(1)
   const { startMs, endMs } = segment
 
   function seek(ms: number) {
@@ -77,6 +78,13 @@ export function SegmentPlayback({ segment, video }: { segment: Segment; video: b
       <input type="range" aria-label="Seek within segment" min={startMs} max={endMs} step={1}
         value={position} onChange={(event) => seek(Number(event.target.value))} />
       <span className="segment-time">{timestamp(position - startMs)} / {timestamp(endMs - startMs)}</span>
+      <label>Speed <select aria-label="Segment playback speed" value={speed} onChange={(event) => {
+        const next = Number(event.target.value)
+        setSpeed(next)
+        if (player.current) player.current.playbackRate = next
+      }}>
+        {[0.5, 0.75, 1, 1.25, 1.5, 2].map((value) => <option key={value} value={value}>{value}×</option>)}
+      </select></label>
       {video && <Button onClick={() => setShowVideo(!showVideo)} aria-expanded={showVideo}>
         <Video size={16} /> Video
       </Button>}

@@ -1,4 +1,5 @@
 import tempfile
+import json
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -79,3 +80,45 @@ class ProjectTests(unittest.TestCase):
         with ThreadPoolExecutor(max_workers=2) as pool:
             self.assertEqual(sorted(pool.map(update, ["A", "B"])), [200, 409])
         self.assertEqual(self.client.get(f"/projects/{project['id']}").json()["revision"], 2)
+
+    def test_legacy_transcript_review_persists_across_restart(self):
+        project = self.create()
+        media = str(uuid4())
+        result = {"media_id": media, "segment_id": "s", "start_ms": 0, "end_ms": 1000,
+                  "provider": "hohe", "model": "model", "text": "original",
+                  "duration_seconds": 1, "processing_seconds": 0.5, "input_tokens": None, "output_tokens": None}
+        payload = {"title": "Project", "media_id": media, "revision": 1,
+                   "segments": [{"id": "s", "start_ms": 0, "end_ms": 1000, "included": True, "transcript": result}]}
+        response = self.client.put(f"/projects/{project['id']}", json=payload)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["segments"][0]["review_state"], "transcribed")
+        payload["revision"] = 2
+        payload["segments"][0].update(corrected_text="ሰላም", review_state="reviewed")
+        self.assertEqual(self.client.put(f"/projects/{project['id']}", json=payload).status_code, 200)
+        with TestClient(app, base_url="http://localhost", client=("127.0.0.1", 1234)) as reopened:
+            segment = reopened.get(f"/projects/{project['id']}").json()["segments"][0]
+        self.assertEqual(segment["transcript"]["text"], "original")
+        self.assertEqual(segment["corrected_text"], "ሰላም")
+        self.assertEqual(segment["review_state"], "reviewed")
+        payload["revision"] = 3
+        payload["segments"][0]["review_state"] = "unknown"
+        self.assertEqual(self.client.put(f"/projects/{project['id']}", json=payload).status_code, 422)
+
+    def test_old_database_segment_without_review_fields(self):
+        project = self.create()
+        media = str(uuid4())
+        result = {"media_id": media, "segment_id": "s", "start_ms": 0, "end_ms": 1000,
+                  "provider": "hohe", "model": "model", "text": "old",
+                  "duration_seconds": 1, "processing_seconds": 0.5, "input_tokens": None, "output_tokens": None}
+        segment = {"id": "s", "start_ms": 0, "end_ms": 1000, "included": True,
+                   "provider": None, "transcript": result}
+        with projects.connect() as db:
+            db.execute("UPDATE projects SET media_id=?, segments=? WHERE id=?",
+                       (media, json.dumps([segment]), project["id"]))
+        response = self.client.get(f"/projects/{project['id']}")
+        self.assertNotIn("review_state", response.json()["segments"][0])
+        update = {"title": "Project", "media_id": media, "revision": 1, "segments": response.json()["segments"]}
+        saved = self.client.put(f"/projects/{project['id']}", json=update)
+        self.assertEqual(saved.status_code, 200, saved.text)
+        self.assertEqual(saved.json()["segments"][0]["review_state"], "transcribed")
+        self.assertIsNone(saved.json()["segments"][0]["corrected_text"])
