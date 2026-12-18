@@ -1,5 +1,37 @@
 # Local API
 
+## Projects
+
+Project storage is available through loopback-only endpoints.
+
+- `POST /projects` creates a project and returns HTTP 201.
+- `GET /projects` lists projects, newest update first.
+- `GET /projects/{id}` retrieves a project.
+- `PUT /projects/{id}` replaces its content using the supplied `revision`.
+
+Create and update bodies have `title`, optional `media_id`, optional
+`default_provider` (gemini, saarai or hohe, default saarai), and a
+`segments` array. Updates additionally require the current integer
+`revision`. A successful update increments the revision. A stale revision
+returns 409, a missing project or media returns 404, and malformed input
+returns 422. The response includes the UUID `id`, UTC `created_at` and
+`updated_at`, revision and the content fields.
+
+Each segment has a unique string `id`, integer `start_ms` and `end_ms`,
+boolean `included`, optional provider override `provider`, and optional
+`transcript`. Segments must be ordered, non-overlapping and within the
+associated media duration. A transcript contains the transcription endpoint's
+response fields and must match the project media, segment ID and boundaries.
+Send a null transcript after changing its media or boundaries. Unknown
+fields, including credentials, selections and request queues, are rejected.
+
+```json
+{"title":"Interview","media_id":null,"default_provider":"saarai","segments":[]}
+```
+
+Updates use the same shape with an additional field such as `"revision": 1`.
+Clients must handle 409 explicitly and avoid silently overwriting newer data.
+
 Use http://127.0.0.1:8000 directly or the Vite proxy at /api. GET /health
 returns {"status":"ok"}. Media and transcription routes require loopback
 clients, hosts and local origins. Cross-site requests are rejected.

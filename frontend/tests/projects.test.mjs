@@ -1,0 +1,85 @@
+﻿import test from 'node:test'
+import assert from 'node:assert/strict'
+import { setTimeout } from 'node:timers'
+import { createSaveQueue, projectContent } from '../src/projects.ts'
+import { createReviewStore } from '../src/reviewStore.ts'
+import { createSegmentDraft } from '../src/segments.ts'
+
+const content = (title) => ({ title, media_id: null, default_provider: 'saarai', segments: [] })
+const record = (id, revision, title) => ({ ...content(title), id, revision, created_at: '', updated_at: '' })
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0))
+
+test('new and restored projects wait for a complete media and review state before saving', () => {
+  const queue = createSaveQueue(async () => { throw new Error('Unexpected save') })
+  queue.initialize(record('a', 1, 'A'))
+  assert.deepEqual(projectContent('A', undefined, undefined, 'saarai'), content('A'))
+  assert.equal(projectContent('A', undefined, undefined, 'saarai', 'existing-media'), undefined)
+  queue.update('a', projectContent('A', undefined, undefined, 'saarai'))
+  assert.equal(queue.get('a').state, 'Saved')
+  const store = createReviewStore(async () => { throw new Error('Unexpected transcription') })
+  const media = { id: 'media-1' }
+  store.setSource('a', media.id, createSegmentDraft(media.id, 1000).segments)
+  const source = store.getSnapshot().projects.a
+  assert.equal(projectContent('A', undefined, source, 'saarai'), undefined)
+  assert.equal(projectContent('A', media, undefined, 'saarai'), undefined)
+  assert.equal(projectContent('A', { id: 'old-media' }, source, 'saarai'), undefined)
+  const ready = projectContent('A', media, source, 'saarai')
+  assert.equal(ready.media_id, media.id)
+  assert.equal(ready.segments[0].end_ms, 1000)
+})
+
+test('saves rapid edits in order with the latest acknowledged revision', async () => {
+  const calls = []
+  const deferred = []
+  const queue = createSaveQueue((id, revision, data) => new Promise((resolve) => { calls.push({ id, revision, data }); deferred.push(resolve) }))
+  queue.initialize(record('a', 1, 'initial'))
+  queue.update('a', content('first'))
+  queue.update('a', content('second'))
+  assert.equal(queue.get('a').state, 'Saving')
+  assert.equal(calls.length, 1)
+  deferred.shift()(record('a', 2, 'first'))
+  await tick()
+  assert.equal(calls[1].revision, 2)
+  assert.equal(calls[1].data.title, 'second')
+  deferred.shift()(record('a', 3, 'second'))
+  await tick()
+  assert.equal(queue.get('a').state, 'Saved')
+  assert.equal(queue.dirtyAny(), false)
+})
+
+test('failed saves preserve changes and retry, independently per project', async () => {
+  let fail = true
+  const calls = []
+  const queue = createSaveQueue(async (id, revision, data) => {
+    calls.push({ id, revision, data })
+    if (id === 'a' && fail) throw new Error('offline')
+    return record(id, revision + 1, data.title)
+  })
+  queue.initialize(record('a', 1, 'A'))
+  queue.initialize(record('b', 1, 'B'))
+  queue.update('a', content('new A'))
+  queue.update('b', content('new B'))
+  await tick()
+  assert.equal(queue.get('a').state, 'Save failed')
+  assert.equal(queue.get('b').state, 'Saved')
+  queue.update('a', content('latest A'))
+  fail = false
+  queue.retry('a')
+  await tick()
+  assert.equal(calls.at(-1).data.title, 'latest A')
+  assert.equal(calls.at(-1).revision, 1)
+  assert.equal(queue.get('a').state, 'Saved')
+})
+
+test('conflicts remain unsaved and cannot be overwritten by retry', async () => {
+  let calls = 0
+  const queue = createSaveQueue(async () => { calls++; throw new Error('This project was changed elsewhere. Your unsaved changes are still here.') })
+  queue.initialize(record('a', 1, 'A'))
+  queue.update('a', content('local'))
+  await tick()
+  queue.retry('a')
+  await tick()
+  assert.equal(calls, 1)
+  assert.equal(queue.get('a').conflict, true)
+  assert.equal(queue.dirtyAny(), true)
+})

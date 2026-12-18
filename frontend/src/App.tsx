@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { Link, NavLink, Navigate, Route, Routes, useNavigate } from 'react-router'
 import {
@@ -17,6 +17,8 @@ import { createSegmentDraft } from './segments'
 import type { SegmentDraft } from './segments'
 import { transcribe } from './transcription'
 import { Badge, Button, Dialog, EmptyState, Input, Progress } from './ui'
+import { createProject as createRemoteProject, createSaveQueue, getMedia, getProject, hasSpeech, listProjects, projectContent, saveProject } from './projects'
+import type { ProjectRecord } from './projects'
 
 type Project = { id: string; title: string; createdAt: Date }
 
@@ -43,10 +45,60 @@ export function App() {
   const [preparations, setPreparations] = useState<Record<string, Preparation>>({})
   const [segmentation, setSegmentation] = useState<Record<string, SegmentDraft>>({})
   const [reviewStore] = useState(() => createReviewStore(transcribe))
+  const review = useSyncExternalStore(reviewStore.subscribe, reviewStore.getSnapshot)
+  const [saves] = useState(() => createSaveQueue(saveProject))
+  const [, setSaveVersion] = useState(0)
+  const [projectError, setProjectError] = useState('')
+  const loaded = useRef(new Set<string>())
   const active = projects.find((project) => project.id === activeId)
   const activePreparation = activeId ? preparations[activeId] : undefined
   const { health, retry } = useBackendHealth()
   const navigate = useNavigate()
+
+  useEffect(() => saves.subscribe(() => setSaveVersion((version) => version + 1)), [saves])
+  useEffect(() => {
+    void listProjects().then((records) => setProjects((previous) => [
+      ...previous,
+      ...records.filter((record) => !previous.some((item) => item.id === record.id)).map((record) => ({
+        id: record.id, title: record.title, createdAt: new Date(record.created_at),
+      })),
+    ])).catch(() => setProjectError('Could not load projects. Check the backend connection.'))
+  }, [])
+  useEffect(() => {
+    const warn = (event: BeforeUnloadEvent) => {
+      if (saves.dirtyAny()) { event.preventDefault(); event.returnValue = '' }
+    }
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [saves])
+  useEffect(() => {
+    for (const project of projects) {
+      if (!loaded.current.has(project.id)) continue
+      const source = review.projects[project.id]
+      const media = preparations[project.id]?.media
+      const content = projectContent(project.title, media, source,
+        saves.content(project.id)?.default_provider ?? 'saarai', saves.content(project.id)?.media_id ?? null)
+      if (content) saves.update(project.id, content)
+    }
+  }, [projects, preparations, review, saves])
+
+  async function restore(record: ProjectRecord) {
+    const media = record.media_id ? await getMedia(record.media_id) : undefined
+    const speech = media ? await hasSpeech(media.id) : false
+    const segments = record.segments.map((segment) => ({ id: segment.id, mediaId: record.media_id!,
+      startMs: segment.start_ms, endMs: segment.end_ms, included: segment.included }))
+    if (media) {
+      setPreparations((previous) => ({ ...previous, [record.id]: { media,
+        conversion: speech ? { media_id: media.id, output: 'speech', format: 'wav', size_bytes: 0 } : undefined } }))
+      setSegmentation((previous) => ({ ...previous, [record.id]: { mediaId: media.id, segments, selections: [], past: [], future: [] } }))
+      reviewStore.restore(record.id, { mediaId: media.id, segments, defaultProvider: record.default_provider,
+        overrides: Object.fromEntries(record.segments.filter((segment) => segment.provider).map((segment) => [segment.id, segment.provider!])),
+        entries: Object.fromEntries(record.segments.filter((segment) => segment.transcript).map((segment) =>
+          [segment.id, { result: { ...segment.transcript!, projectId: record.id } }])) })
+    }
+    saves.initialize(record)
+    loaded.current.add(record.id)
+  }
 
   function updatePreparation(key: string, changes: Partial<Preparation>) {
     if (key !== 'standalone' && changes.media) {
@@ -59,15 +111,25 @@ export function App() {
     }))
   }
 
-  function openProject(project: Project) {
-    setActiveId(project.id)
-    navigate('/workspace/prepare')
+  async function openProject(project: Project) {
+    try {
+      if (!loaded.current.has(project.id)) await restore(await getProject(project.id))
+      setProjectError('')
+      setActiveId(project.id)
+      navigate('/workspace/prepare')
+    } catch { setProjectError('Could not open this project or its media. Check the backend connection.') }
   }
 
-  function createProject(title: string) {
-    const project = { id: crypto.randomUUID(), title, createdAt: new Date() }
-    setProjects((previous) => [project, ...previous])
-    openProject(project)
+  async function createProject(title: string) {
+    try {
+      const record = await createRemoteProject(title)
+      const project = { id: record.id, title: record.title, createdAt: new Date(record.created_at) }
+      await restore(record)
+      setProjects((previous) => [project, ...previous])
+      setProjectError('')
+      setActiveId(project.id)
+      navigate('/workspace/prepare')
+    } catch { setProjectError('Could not create the project. Check the backend connection and try again.') }
   }
 
   return (
@@ -85,11 +147,16 @@ export function App() {
             <NavLink to="/settings">Settings</NavLink>
           </nav>
           <div className="header-status">
+            {activeId && saves.get(activeId) && <span role="status">{saves.get(activeId)?.state}
+              {saves.get(activeId)?.state === 'Save failed' && <> — {saves.get(activeId)?.error}
+                {!saves.get(activeId)?.conflict && <Button onClick={() => saves.retry(activeId)}>Retry</Button>}</>}
+            </span>}
             {active && <Badge><FolderOpen size={13} /><span className="active-title" title={active.title}>Active: {active.title}</span></Badge>}
             <HealthBadge health={health} />
           </div>
         </div>
       </header>
+      {projectError && <p role="alert" className="prepare-error">{projectError}</p>}
       <Routes>
         <Route path="/" element={<Navigate to="/projects" replace />} />
         <Route path="/projects" element={<Projects projects={projects} activeId={activeId} preparations={preparations} onCreate={createProject} onOpen={openProject} />} />
@@ -155,7 +222,7 @@ function Projects({ projects, activeId, preparations, onCreate, onOpen }: {
           <span className="sr-only">Filter projects by title</span>
           <Input type="search" placeholder="Filter projects by title…" value={query} onChange={(event) => setQuery(event.target.value)} />
         </label>
-        <span>{projects.length} {projects.length === 1 ? 'project' : 'projects'} in this session</span>
+        <span>{projects.length} {projects.length === 1 ? 'project' : 'projects'}</span>
       </div>
       <div className="panel table-panel">
         <table>
@@ -172,7 +239,7 @@ function Projects({ projects, activeId, preparations, onCreate, onOpen }: {
             ))}
             {!filtered.length && <tr><td colSpan={5}>
               {projects.length === 0 ? (
-                <EmptyState icon={<FolderOpen size={25} />} title="No projects yet" description="Create a project to open a workspace for this session.">
+                <EmptyState icon={<FolderOpen size={25} />} title="No projects yet" description="Create a project to open a workspace.">
                   <Button primary onClick={openDialog}><Plus size={16} /> New Project</Button>
                 </EmptyState>
               ) : (
@@ -186,7 +253,7 @@ function Projects({ projects, activeId, preparations, onCreate, onOpen }: {
       </div>
       {creating && <Dialog title="New Project" onClose={() => setCreating(false)}>
         <form onSubmit={submit}>
-          <p className="dialog-description">Projects created here last until you reload or close this tab.</p>
+          <p className="dialog-description">Projects are saved on this computer.</p>
           <label className="field-label" htmlFor="project-title">Project title</label>
           <Input id="project-title" autoFocus required maxLength={100} value={name} onChange={(event) => setName(event.target.value)} placeholder="Enter a project title" dir="auto" />
           <div className="dialog-actions">

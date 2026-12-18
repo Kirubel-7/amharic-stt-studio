@@ -23,7 +23,7 @@ export type Batch = {
   stopping: boolean
 }
 
-type ProjectReview = {
+export type ProjectReview = {
   mediaId: string
   segments: Segment[]
   defaultProvider: Provider
@@ -135,6 +135,9 @@ export function createReviewStore(send: (request: TranscriptionRequest) => Promi
 
   return {
     getSnapshot: () => snapshot,
+    restore(projectId: string, project: ProjectReview) {
+      publish({ ...snapshot, projects: { ...snapshot.projects, [projectId]: project } })
+    },
     subscribe(notify: () => void) {
       listeners.add(notify)
       return () => { listeners.delete(notify) }

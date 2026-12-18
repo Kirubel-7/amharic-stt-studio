@@ -40,8 +40,8 @@ to stop both services.
 
 ## Alpha limitations
 
-**Reloading clears project drafts and transcripts.** Imported media stays on
-disk. Transcripts are read-only. Human correction and project export are
+Projects, segments and transcripts are saved locally. Transcripts are read-only.
+Human correction and project export are
 planned. Imports are limited to 1 GiB and four hours. Keep both servers on
 loopback for private testing.
 

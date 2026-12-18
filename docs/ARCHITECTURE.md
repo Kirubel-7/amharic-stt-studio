@@ -1,8 +1,18 @@
 # How Amharic STT Studio works
 
-React keeps the active project in memory. Vite proxies browser requests to one
-FastAPI process on loopback. The backend owns the files and inference work.
-There is no project database. Reloading clears the draft, including transcripts.
+## Project storage API
+
+At backend startup, SQLite initializes `data/projects.sqlite3`. The
+`projects` table stores an ID, title, creation and update timestamps,
+revision, media ID, default provider and JSON segments. Segment records
+include bounds, inclusion, provider override and optional transcript metadata.
+Files remain in `data/media`. Each update is transactional and checks the
+revision before committing. The ignored `data/` directory also covers SQLite
+journal and sidecar files. The frontend saves project changes through this API.
+
+React keeps the active project in memory while the backend persists it. Vite
+proxies browser requests to one FastAPI process on loopback. The backend owns
+the files and inference work.
 
 ## Media preparation
 
@@ -50,7 +60,7 @@ and redo edits. The recording and prepared WAV stay intact.
 
 Segments and selections belong to the current draft and media ID. Importing a
 replacement starts with one included segment on the new timeline. This state
-lasts for the browser session. Exclusion marks are used for editing decisions;
+is restored when the project is reopened. Selections are temporary. Exclusion marks are used for editing decisions;
 playback continues on the original timeline so excluded passages can be reviewed.
 
 The backend scans the prepared WAV in blocks, caches 20 ms peak pairs, and
@@ -73,7 +83,7 @@ Replacing a transcript requires confirmation.
 The source player seeks within the selected segment. The transcript is read-only
 and stays with the draft across navigation. Changing a boundary invalidates
 that segment's result. Replacing the recording starts a new review list.
-Reloading the page clears the in-memory draft and results.
+Completed results are restored on reopening. Active requests are not persisted.
 
 ## Transcription engine
 
