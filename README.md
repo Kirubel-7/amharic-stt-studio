@@ -40,8 +40,8 @@ to stop both services.
 
 ## Alpha limitations
 
-Projects, segments and reviewed transcripts are saved locally. Project export is
-planned. Imports are limited to 1 GiB and four hours. Keep both servers on
+Projects and reviewed transcripts are saved locally. Preview and download
+TXT, Markdown or DOCX in Export. Imports are limited to 1 GiB and four hours. Keep both servers on
 loopback for private testing.
 
 [Setup, keys and SSH access](docs/SETUP.md) · [Architecture and workflow](docs/ARCHITECTURE.md) · [Backend API](docs/API.md)

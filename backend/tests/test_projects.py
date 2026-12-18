@@ -1,15 +1,18 @@
-import tempfile
 import json
+import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
+from docx import Document
 from fastapi.testclient import TestClient
 
 from app import projects
+from app.documents import assemble
 from app.main import app
 
 
@@ -80,6 +83,66 @@ class ProjectTests(unittest.TestCase):
         with ThreadPoolExecutor(max_workers=2) as pool:
             self.assertEqual(sorted(pool.map(update, ["A", "B"])), [200, 409])
         self.assertEqual(self.client.get(f"/projects/{project['id']}").json()["revision"], 2)
+
+    def test_upgrade_database_without_document_settings(self):
+        project = self.create("Legacy")
+        with projects.connect() as db:
+            db.execute("ALTER TABLE projects DROP COLUMN document")
+        projects.initialize()
+        url = "/projects/" + project["id"]
+        self.assertEqual(self.client.get(url).json(), project)
+        settings = {**project["document"], "author": "Writer"}
+        self.client.put(url, json={"revision": 1, "title": "Legacy", "document": settings})
+        projects.initialize()
+        updated = self.client.put(url, json={"revision": 2, "title": "Renamed"})
+        self.assertEqual(updated.json()["document"], settings)
+
+    def test_export_persisted_revision_and_formats(self):
+        media = str(uuid4())
+        project = self.create("ሰላም")
+        url = "/projects/" + project["id"]
+        self.assertEqual(project["document"]["title"], "ሰላም")
+        self.assertEqual(self.client.get(url + "/export?revision=1").status_code, 422)
+
+        def segment(i, text, correction=None, state="reviewed", included=True):
+            result = dict(media_id=media, segment_id=str(i), start_ms=i*1000, end_ms=i*1000+1000,
+                          provider="hohe", model="model", text=text, duration_seconds=1,
+                          processing_seconds=1, input_tokens=None, output_tokens=None)
+            return dict(id=str(i), start_ms=i*1000, end_ms=i*1000+1000, included=included,
+                        transcript=result if text else None, corrected_text=correction,
+                        review_state=state if text else None)
+
+        segments = [segment(0, "excluded", included=False), segment(1, "old", "ዓለም\n\nሰላም"),
+                    segment(2, "hidden", ""), segment(3, "pending", state="in_review"), segment(4, "")]
+        options = dict(title="ሰላም *Title*", author="", timestamps=False, inclusion="reviewed", format="txt")
+        payload = dict(title="Project", media_id=media, segments=segments, document=options)
+        self.assertEqual(assemble({**payload, "segments": segments[::-1]}).sections,
+                         [("", "ዓለም\n\nሰላም"), ("", "")])
+        for revision, fmt in enumerate(("txt", "md", "docx"), 1):
+            options["format"] = fmt
+            if revision > 1:
+                options.update(author="Author", timestamps=True, inclusion="all")
+            saved = self.client.put(url, json={**payload, "revision": revision})
+            self.assertEqual(saved.status_code, 200, saved.text)
+            self.assertEqual(self.client.get(url).json()["document"], options)
+            self.assertEqual(self.client.get(f"{url}/export?revision={revision}").status_code, 409)
+            response = self.client.get(f"{url}/export?revision={revision+1}")
+            self.assertEqual(response.status_code, 200)
+            self.assertTrue(response.headers["content-disposition"].endswith("." + fmt))
+            if fmt == "docx":
+                file = Document(BytesIO(response.content))
+                self.assertEqual(file.paragraphs[0].style.name, "Title")
+                text = "\n".join(p.text for p in file.paragraphs)
+            else:
+                text = response.content.decode("utf8")
+            if fmt == "md":
+                self.assertTrue(text.startswith(r"# ሰላም \*Title\*"))
+            for word in ("ዓለም", "ሰላም"):
+                self.assertIn(word, text)
+            for word in ("hidden", "excluded", "old"):
+                self.assertNotIn(word, text)
+            for word in ("Author", "pending", "00:00:01.000"):
+                self.assertEqual(word in text, revision > 1)
 
     def test_legacy_transcript_review_persists_across_restart(self):
         project = self.create()

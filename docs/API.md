@@ -8,6 +8,22 @@ Project storage is available through loopback-only endpoints.
 - `GET /projects` lists projects, newest update first.
 - `GET /projects/{id}` retrieves a project.
 - `PUT /projects/{id}` replaces its content using the supplied `revision`.
+- `GET /projects/{id}/export?revision=N` downloads the saved revision using
+  its format and a UTF-8 attachment filename. A stale revision returns 409,
+  a missing project returns 404 and an empty selection returns 422.
+
+Create and update accept an optional `document` object. Omitting it on
+update preserves existing settings. Older projects use the project title
+and the following defaults (shown for a project named Interview).
+
+```json
+{"title":"Interview","author":"","inclusion":"reviewed","timestamps":false,"format":"txt"}
+```
+
+The document title is required inside this object. Title and author can
+each contain up to 200 characters. A blank title falls back to the project
+title and a blank author is omitted. Use `reviewed` or `all` for inclusion
+and `txt`, `md` or `docx` for UTF-8 plain text, UTF-8 Markdown or Word.
 
 Create and update bodies have `title`, optional `media_id`, optional
 `default_provider` (gemini, saarai or hohe, default saarai), and a

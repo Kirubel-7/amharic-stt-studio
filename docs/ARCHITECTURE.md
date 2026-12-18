@@ -1,5 +1,21 @@
 # How Amharic STT Studio works
 
+## Document preparation
+
+Startup adds a nullable JSON text column named `document` to the projects
+table in a transaction. Settings share the project revision and autosave
+queue. The browser previews the desired snapshot immediately in `preview.ts`.
+It requires an acknowledged revision before requesting a download and
+checks it again before handing the file to the browser.
+
+The export endpoint checks that revision against a single SQLite snapshot.
+`documents.py` assembles a format-independent manuscript for all renderers
+and generates the attachment in memory. The preview and manuscript use
+included, transcribed segments in source order, filtered to reviewed by
+default. Only missing or null corrections fall back to machine text.
+Optional time ranges retain the original recording offsets. Excluded
+segments also stay out of the warning counts.
+
 ## Project storage API
 
 At backend startup, SQLite initializes `data/projects.sqlite3`. The

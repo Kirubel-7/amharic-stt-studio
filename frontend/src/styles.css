@@ -175,6 +175,12 @@
   .review-grid { @apply grid items-start gap-5 lg:grid-cols-[310px_minmax(0,1fr)]; }
   .review-detail { @apply grid min-w-0 gap-4; }
   .review-card { @apply min-w-0 space-y-3 p-4; }
+  .export-settings label { @apply block text-sm font-medium; }
+  .export-settings .control { @apply mt-1 block font-normal; }
+  .export-settings input[type=checkbox] { @apply accent-studio-teal; }
+  .export-settings button { @apply w-full; }
+  .export-paper { @apply min-h-96 space-y-5 border-t border-studio-edge px-3 py-6 text-base break-words sm:px-8; }
+  .export-paper h3 { @apply text-2xl font-semibold; }
   .review-run { @apply border-[#c7ded6] bg-[#f0f7f4]; }
   .review-run p { @apply mt-0.5 text-xs; }
   .review-list-heading { @apply border-b border-studio-edge bg-[#edf2ef] px-4 py-3; }
