@@ -134,6 +134,15 @@ environment before starting FastAPI. [Gemini transcription guide](https://aistud
 
 ## Model management
 
+The registry in `backend/app/providers/__init__.py` pairs each provider
+class with its display name, type and immutable capability metadata.
+Project and transcription schemas share its `ProviderName` type.
+`create_provider()` constructs the selected class on demand.
+`GET /providers` uses `list_providers()` to read class constants
+(`MODEL_ID` and optional `MODEL_REVISION`) without constructing providers,
+checking credentials, selecting devices, accessing the model cache or
+contacting external services. The frontend still uses its existing labels.
+
 Both local providers use CTC beam search with width 100. SaarAI loads the saved
 four-gram decoder and UTF-8 unigrams. Hohe builds a five-gram KenLM decoder
 with alpha 0.3 and beta 0.5 and removes control markers from text.

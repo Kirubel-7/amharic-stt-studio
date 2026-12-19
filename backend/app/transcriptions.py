@@ -3,14 +3,14 @@ import math
 import wave
 from pathlib import Path
 from threading import BoundedSemaphore
-from typing import Annotated, Literal
+from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, StringConstraints, model_validator
 
 from .media import executable, local_only, media_folder, metadata, run_tool, staging_folder
-from .providers import TranscriptionError, create_provider
+from .providers import ProviderMetadata, ProviderName, TranscriptionError, create_provider, list_providers
 
 
 router = APIRouter(dependencies=[Depends(local_only)])
@@ -19,7 +19,10 @@ _local_slots = BoundedSemaphore(1)
 _gemini_slots = BoundedSemaphore(2)
 _frames_per_ms = 16
 
-ProviderName = Literal["gemini", "saarai", "hohe"]
+
+@router.get("/providers")
+def providers() -> list[ProviderMetadata]:
+    return list_providers()
 
 
 class TranscriptionRequest(BaseModel):

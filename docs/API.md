@@ -88,6 +88,42 @@ curl --data-binary @sample.wav -H 'Content-Type: application/octet-stream' \
 curl -X POST http://127.0.0.1:8000/media/MEDIA_ID/convert/speech
 ```
 
+## Discover providers
+
+`GET /providers` returns a JSON array with one entry each for `gemini`,
+`hohe` and `saarai`. Use `id` in project and transcription requests.
+`model_id` identifies the actual model. Cloud revisions are null for Gemini.
+The endpoint accepts loopback requests only and requires no credentials.
+
+Example array entry
+
+```json
+{
+  "id": "gemini",
+  "display_name": "Gemini",
+  "model_id": "gemini-transcribe-1",
+  "provider_type": "cloud",
+  "model_revision": null,
+  "capabilities": {
+    "download": "unsupported",
+    "preload": "unsupported",
+    "unload": "unsupported",
+    "device_selection": "unsupported",
+    "api_key_configuration": "implemented",
+    "connection_test": "planned",
+    "advanced_inference": "unsupported"
+  }
+}
+```
+
+Each capability is `implemented` (available today), `planned` (intended
+for future support) or `unsupported` (outside the provider's current plan).
+Implemented configuration uses backend environment variables only
+(`STT_DEVICE` locally and `GEMINI_API_KEY` or `GOOGLE_API_KEY` for Gemini).
+Both local providers have planned download, preload, unload and advanced
+inference controls. Automatic downloads during transcription still work.
+Discovery reports no installation, credential or connectivity status.
+
 ## Transcribe one segment through the API
 
 Use `POST /transcriptions` directly on the loopback FastAPI server. Open
