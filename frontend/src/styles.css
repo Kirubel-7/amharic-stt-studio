@@ -83,6 +83,17 @@
   .settings-heading { @apply flex flex-wrap items-center gap-2.5; }
   .settings-heading > svg { @apply text-studio-teal; }
   .settings-heading .badge { @apply sm:ml-3; }
+  .model-line { @apply flex flex-wrap items-center justify-between gap-3; }
+  .model-actions { @apply flex flex-wrap items-center gap-2; }
+  .model-actions > span:not(.badge) { @apply text-xs text-studio-muted; }
+  .inference { @apply border-t border-studio-edge pt-3; }
+  .inference summary { @apply flex cursor-pointer list-none flex-wrap items-center gap-2 font-medium text-studio-teal; }
+  .inference summary::-webkit-details-marker { display: none; }
+  .inference[open] summary svg { transform: rotate(180deg); }
+  .inference-grid { @apply mt-4 grid min-w-0 gap-x-6 gap-y-4 sm:grid-cols-2; }
+  .inference-grid label { @apply min-w-0 font-medium; }
+  .inference-grid .control { @apply mt-1 block font-normal; }
+  .inference-grid small { @apply mt-1 block text-xs font-normal text-studio-muted; }
   dialog { @apply fixed inset-0 m-auto w-[calc(100%-2rem)] max-w-[440px] rounded-xl border border-studio-edge bg-white p-6 shadow-xl; }
   dialog::backdrop { background: rgb(25 42 41 / 38%); }
   .dialog-description { @apply mt-2 mb-5 text-sm; }

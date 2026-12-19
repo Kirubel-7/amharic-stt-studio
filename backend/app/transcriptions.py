@@ -97,6 +97,8 @@ def provider_failure(provider: ProviderName, error: TranscriptionError) -> HTTPE
             return HTTPException(503, MEMORY_ERROR)
         case "audio_memory", _:
             return HTTPException(503, "Insufficient memory. Select a shorter audio segment.")
+        case "audio_too_short", _:
+            return HTTPException(422, "Local transcription requires at least 35 ms of audio.")
         case "device_unavailable", _:
             return HTTPException(503, "Local device unavailable. Check provider settings and STT_DEVICE or choose CPU.")
         case "dependencies_unavailable", _:

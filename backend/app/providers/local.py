@@ -12,6 +12,8 @@ from .inference import InferenceSettings, read_settings
 
 
 logger = logging.getLogger(__name__)
+# Both pinned extractors stack two 25 ms frames spaced 10 ms apart.
+MIN_CHUNK_MS = 35
 MEMORY_ERROR = "Insufficient memory for local inference. Reduce batch_size or chunk_seconds and retry."
 
 
@@ -180,6 +182,8 @@ class LocalCTCProvider(TranscriptionProvider):
             raise TranscriptionError(f"Cannot read audio: {audio_path}") from exc
         if audio.ndim != 1 or sample_rate != 16000 or not len(audio):
             raise TranscriptionError("Local ASR requires nonempty mono audio sampled at 16 kHz")
+        if len(audio) * 1000 < MIN_CHUNK_MS * sample_rate:
+            raise TranscriptionError("Select at least 35 ms of audio.", code="audio_too_short")
 
         # Hold the lock across selection, model switching, and the full inference.
         with _local_lock:
@@ -254,12 +258,20 @@ class LocalCTCProvider(TranscriptionProvider):
         settings = active.settings
         assert settings is not None
         chunk_size = settings.chunk_seconds * sample_rate
-        batch_samples = chunk_size * settings.batch_size
+        minimum = (MIN_CHUNK_MS * sample_rate + 999) // 1000
         transcripts = []
-        for start in range(0, len(audio), batch_samples):
-            end = min(start + batch_samples, len(audio))
-            chunks = [audio[i:i + chunk_size] for i in range(start, end, chunk_size)]
-            transcripts.extend(self._decode_batch(chunks, sample_rate, active, settings))
+        chunks = []
+        start = 0
+        while start < len(audio):
+            end = start + chunk_size
+            # Merge before dispatch, even when this chunk fills the batch.
+            if len(audio) - end < minimum:
+                end = len(audio)
+            chunks.append(audio[start:end])
+            start = end
+            if len(chunks) == settings.batch_size or start == len(audio):
+                transcripts.extend(self._decode_batch(chunks, sample_rate, active, settings))
+                chunks = []
         synchronize(active.device)
         return " ".join(transcripts).strip()
 

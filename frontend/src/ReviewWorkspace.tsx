@@ -6,7 +6,8 @@ import { reviewStatus } from './reviewStore'
 import type { Batch, ReviewStore } from './reviewStore'
 import { SegmentPlayback } from './SegmentPlayback'
 import { timestamp } from './segments'
-import { providerLabels } from './transcription'
+import { providerIds } from './transcription'
+import { guidance, labels, type Model } from './providers'
 import type { Provider } from './transcription'
 import { Badge, Button, Dialog, EmptyState, Progress } from './ui'
 
@@ -15,8 +16,8 @@ const statusLabels = {
   in_review: 'In review', reviewed: 'Reviewed',
 }
 
-export function ReviewWorkspace({ projectId, preparation, store }: {
-  projectId?: string; preparation?: Preparation; store: ReviewStore
+export function ReviewWorkspace({ projectId, preparation, store, models }: {
+  projectId?: string; preparation?: Preparation; store: ReviewStore; models: Model[]
 }) {
   const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot)
   const project = projectId ? snapshot.projects[projectId] : undefined
@@ -33,10 +34,11 @@ export function ReviewWorkspace({ projectId, preparation, store }: {
     </main>
   }
   return <ReviewEditor key={`${projectId}/${media.id}`} store={store} projectId={projectId}
-    snapshot={snapshot} video={media.playback_kind === 'video'} />
+    snapshot={snapshot} video={media.playback_kind === 'video'} models={models} />
 }
 
-function ReviewEditor({ store, projectId, snapshot, video }: {
+function ReviewEditor({ store, projectId, snapshot, video, models }: {
+  models: Model[]
   store: ReviewStore; projectId: string; snapshot: ReturnType<ReviewStore['getSnapshot']>; video: boolean
 }) {
   const [viewId, setViewId] = useState<string>()
@@ -57,6 +59,19 @@ function ReviewEditor({ store, projectId, snapshot, video }: {
   const reviewed = included.filter(({ id }) => project.entries[id]?.result && project.entries[id]?.reviewState === 'reviewed').length
   const selectedIndex = included.indexOf(selected)
   const busy = !!snapshot.active
+  const providerLabels = models.length ? labels(models) : Object.fromEntries(providerIds.map(id => [id, id]))
+  const model = models.find(item => item.id === provider)
+  const [notice, setNotice] = useState<{ model: Model; text: string }>()
+  useEffect(() => {
+    if (!model || busy) return
+    const controller = new AbortController()
+    void guidance(model, controller.signal).then(text => {
+      if (!controller.signal.aborted) setNotice({ model, text })
+    }).catch(() => {
+      if (!controller.signal.aborted) setNotice({ model, text: 'Provider status unavailable. Check your backend connection.' })
+    })
+    return () => controller.abort()
+  }, [model, busy])
 
   function submit(ids: string[]) {
     if (!ids.length || busy) return
@@ -132,13 +147,17 @@ function ReviewEditor({ store, projectId, snapshot, video }: {
             {status === 'failed' ? 'Retry Segment' : entry?.result ? 'Re-transcribe' : 'Transcribe Segment'}
           </Button>
         </section>
+        {!busy && !entry?.error && notice && notice.model === model && notice.text &&
+          <p role="status">{notice.text} <Link className="underline" to="/settings">Manage models</Link></p>}
         <SegmentPlayback key={`${selected.id}/${selected.startMs}/${selected.endMs}`} segment={selected} video={video} />
         <section className="panel review-card" aria-labelledby="review-transcript">
           <div className="segment-toolbar">
             <h2 id="review-transcript">Segment {included.indexOf(selected) + 1} transcript</h2>
             <span className="segment-time">{timestamp(selected.startMs)} – {timestamp(selected.endMs)}</span>
           </div>
-          {entry?.error && <p className="prepare-error" role="alert">{entry.error}</p>}
+          {entry?.error && <p className="prepare-error" role="alert">{entry.error}{' '}
+            <Link className="underline" to="/settings">Check model files, device or credentials in Settings</Link>
+          </p>}
           {entry?.outdated && status === 'pending' && <p className="review-result-meta" role="status">This segment changed. Transcribe the updated range to see its transcript.</p>}
           {entry?.result ? <>
             <p className="review-result-meta">

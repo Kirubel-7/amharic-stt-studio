@@ -1,9 +1,7 @@
 import { backendIsOnline } from './health'
 
-export type Provider = 'gemini' | 'saarai' | 'hohe'
-export const providerLabels: Record<Provider, string> = {
-  gemini: 'Gemini — Online', saarai: 'SaarAI — Offline', hohe: 'Hohe — Offline',
-}
+export const providerIds = ['gemini', 'saarai', 'hohe'] as const
+export type Provider = typeof providerIds[number]
 
 export type TranscriptionRequest = {
   media_id: string

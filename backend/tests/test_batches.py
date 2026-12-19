@@ -1,10 +1,44 @@
 import unittest
 from importlib.util import find_spec
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from app.providers import HoheProvider, SaarAIProvider, local
 from app.providers.inference import InferenceSettings
+
+
+class ChunkBoundaryTests(unittest.TestCase):
+    @patch.object(local, "synchronize")
+    def test_tail_preserves_samples_across_batch_boundaries(self, _sync):
+        window = 5 * 16000
+        for provider in (HoheProvider(), SaarAIProvider()):
+            for size in (1, 2, 4):
+                settings = InferenceSettings(chunk_seconds=5, batch_size=size)
+                active = SimpleNamespace(settings=settings, device="cpu")
+                for ms in (0, 1, 10, 25, 35, 50):
+                    with self.subTest(provider=provider.PROVIDER_ID, size=size, ms=ms):
+                        audio = range(4 * window + ms * 16)
+                        with patch.object(provider, "_decode_batch", return_value=[]) as decode:
+                            provider._decode(audio, 16000, active)
+                        batches = [call.args[0] for call in decode.call_args_list]
+                        expected = [audio[i * window:(i + 1) * window] for i in range(4)]
+                        if ms >= 35:
+                            expected.append(audio[4 * window:])
+                        else:
+                            expected[-1] = audio[3 * window:]
+                        self.assertEqual(batches, [expected[i:i + size] for i in range(0, len(expected), size)])
+
+    def test_short_recording_rejected_before_loading(self):
+        audio = Mock(ndim=1)
+        audio.__len__ = Mock(return_value=559)
+        with (
+            patch.dict("sys.modules", soundfile=Mock(read=Mock(return_value=(audio, 16000))), torch=Mock()),
+            patch.object(HoheProvider, "_resolve_device") as resolve,
+            self.assertRaises(local.TranscriptionError) as caught,
+        ):
+            HoheProvider().transcribe(None)
+        self.assertEqual(caught.exception.code, "audio_too_short")
+        resolve.assert_not_called()
 
 
 @unittest.skipUnless(find_spec("torch") and find_spec("transformers"), "Local ASR dependencies required")

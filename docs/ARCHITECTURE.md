@@ -163,7 +163,13 @@ Project and transcription schemas share its `ProviderName` type.
 `GET /providers` uses `list_providers()` to read class constants
 (`MODEL_ID` and optional `MODEL_REVISION`) without constructing providers,
 checking credentials, selecting devices, accessing the model cache or
-contacting external services. The frontend still uses its existing labels.
+contacting external services. Settings groups registry entries by type and
+offers implemented capabilities only. Review uses the same display names
+with online/offline labels and falls back to stable IDs during outages.
+The UI keeps settings drafts separate from status responses. While a local
+operation runs it checks all local providers, matches the operation ID and
+refreshes once more after completion to pick up model switches. Navigating
+away cancels polling without cancelling backend work.
 
 ### Local lifecycle
 
