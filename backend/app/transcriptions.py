@@ -3,23 +3,28 @@ import math
 import wave
 from pathlib import Path
 from threading import BoundedSemaphore
-from typing import Annotated, Literal
+from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, StringConstraints, model_validator
 
+from .lifecycle import local_slots as _local_slots, router as lifecycle_router
 from .media import executable, local_only, media_folder, metadata, run_tool, staging_folder
-from .providers import TranscriptionError, create_provider
+from .providers import ProviderMetadata, ProviderName, TranscriptionError, create_provider, list_providers
+from .providers.local import MEMORY_ERROR
 
 
 router = APIRouter(dependencies=[Depends(local_only)])
 logger = logging.getLogger(__name__)
-_local_slots = BoundedSemaphore(1)
+router.include_router(lifecycle_router)
 _gemini_slots = BoundedSemaphore(2)
 _frames_per_ms = 16
 
-ProviderName = Literal["gemini", "saarai", "hohe"]
+
+@router.get("/providers")
+def providers() -> list[ProviderMetadata]:
+    return list_providers()
 
 
 class TranscriptionRequest(BaseModel):
@@ -77,7 +82,7 @@ def provider_failure(provider: ProviderName, error: TranscriptionError) -> HTTPE
     # Provider diagnostics may contain filesystem paths or request details.
     match error.code, error.upstream_status:
         case "missing_credentials", _:
-            return HTTPException(503, "Set GEMINI_API_KEY or GOOGLE_API_KEY in the backend environment and restart it.")
+            return HTTPException(503, "Unlock the credential store, save a Gemini key or set GEMINI_API_KEY or GOOGLE_API_KEY.")
         case "upstream_error", 429:
             return HTTPException(429, "Gemini quota or rate limit reached. Check the project's quota and retry after it resets.")
         case "upstream_error", 401 | 403:
@@ -88,6 +93,14 @@ def provider_failure(provider: ProviderName, error: TranscriptionError) -> HTTPE
             return HTTPException(422, "Gemini rejected this audio request. Check the model's input limits or try a shorter segment.")
         case "upstream_error", _:
             return HTTPException(502, "Gemini could not complete the request. Check connectivity and service availability, then retry.")
+        case "out_of_memory", _:
+            return HTTPException(503, MEMORY_ERROR)
+        case "audio_memory", _:
+            return HTTPException(503, "Insufficient memory. Select a shorter audio segment.")
+        case "audio_too_short", _:
+            return HTTPException(422, "Local transcription requires at least 35 ms of audio.")
+        case "device_unavailable", _:
+            return HTTPException(503, "Local device unavailable. Check provider settings and STT_DEVICE or choose CPU.")
         case "dependencies_unavailable", _:
             return HTTPException(503, "Local transcription dependencies are unavailable. Follow the local ASR installation in README.md.")
         case "model_unavailable", _:

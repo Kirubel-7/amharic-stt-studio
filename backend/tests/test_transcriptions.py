@@ -118,6 +118,7 @@ class TranscriptionEndpointTests(unittest.TestCase):
             (TranscriptionError("private", code="upstream_error", upstream_status=429), 429, "quota"),
             (TranscriptionError("private", code="upstream_error", upstream_status=403), 503, "API key"),
             (TranscriptionError("private", code="model_unavailable"), 503, "could not load"),
+            (TranscriptionError("private", code="out_of_memory"), 503, "batch_size or chunk_seconds"),
             (RuntimeError("private-token"), 502, "inference failed"),
         ):
             def fail(clip):
@@ -136,6 +137,7 @@ class TranscriptionEndpointTests(unittest.TestCase):
 
     def test_missing_credentials_reject_before_extraction(self):
         with (
+            patch("app.providers.credentials._native_store", side_effect=RuntimeError),
             patch.dict(os.environ, {"GEMINI_API_KEY": "", "GOOGLE_API_KEY": ""}),
             patch.object(transcriptions, "extract_segment") as extract,
         ):

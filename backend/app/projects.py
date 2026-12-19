@@ -13,12 +13,12 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_vali
 
 from .media import local_only, metadata
 from .documents import Settings, download
+from .providers import ProviderName as Provider
 
 DATABASE = Path(__file__).resolve().parents[2] / "data" / "projects.sqlite3"
 router = APIRouter(prefix="/projects", dependencies=[Depends(local_only)])
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
 Identifier = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)]
-Provider = Literal["gemini", "saarai", "hohe"]
 Milliseconds = Annotated[int, Field(strict=True, ge=0)]
 
 
@@ -109,6 +109,9 @@ def initialize():
     DATABASE.parent.mkdir(parents=True, exist_ok=True)
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
+        db.execute("""CREATE TABLE IF NOT EXISTS inference_settings (
+            provider_id TEXT PRIMARY KEY, settings TEXT NOT NULL
+        )""")
         db.execute("""CREATE TABLE IF NOT EXISTS projects (
             id TEXT PRIMARY KEY, title TEXT NOT NULL, created_at TEXT NOT NULL,
             updated_at TEXT NOT NULL, revision INTEGER NOT NULL,

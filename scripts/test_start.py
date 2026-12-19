@@ -25,10 +25,11 @@ class LaunchTests(unittest.TestCase):
         self.assertEqual(backend.url, "http://127.0.0.1:8123")
         self.assertEqual(frontend.url, "http://[::1]:3000")
 
-    def test_wildcards_have_local_destinations_and_warnings(self):
-        addresses = start.configuration(["--backend-host", "0.0.0.0", "--frontend-host", "::"])
-        self.assertEqual([a.destination for a in addresses], ["127.0.0.1", "::1"])
-        self.assertEqual(self.errors.getvalue().count("WARNING"), 2)
+    def test_only_loopback_bindings(self):
+        for service in ("backend", "frontend"):
+            for host in ("0.0.0.0", "::", "192.0.2.1", "2001:db8::1"):
+                with self.subTest(service=service, host=host), self.assertRaises(SystemExit):
+                    start.configuration([f"--{service}-host", host])
 
     def test_invalid_arguments(self):
         for value in ("", "-1", "0", "65536", "5173", "2.5", "abc"):

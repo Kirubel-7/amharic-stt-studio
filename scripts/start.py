@@ -26,12 +26,8 @@ class Address:
     port: int
 
     @property
-    def destination(self):
-        return {"0.0.0.0": "127.0.0.1", "::": "::1"}.get(self.host, self.host)
-
-    @property
     def url(self):
-        host = self.destination
+        host = self.host
         return f"http://[{host}]:{self.port}" if ":" in host else f"http://{host}:{self.port}"
 
 
@@ -48,16 +44,12 @@ def configuration(argv=None):
         host, port = args[service + "_host"], args[service + "_port"]
         try:
             ip = ipaddress.ip_address("127.0.0.1" if host.lower() == "localhost" else host)
-            if ip.is_multicast or "%" in host or str(ip) == "255.255.255.255":
+            if str(ip) not in ("127.0.0.1", "::1"):
                 raise ValueError
         except ValueError:
-            parser.error(f"{service} host must be localhost or a local IPv4 or IPv6 address")
+            parser.error(f"{service} host must be localhost, 127.0.0.1 or ::1. Use SSH for remote access.")
         if not (port.isascii() and port.isdecimal() and len(port) <= 5 and 1 <= int(port) <= 65535):
             parser.error(f"{service} port must be an integer from 1 to 65535")
-        if not ip.is_loopback:
-            print(f"WARNING: {service} will listen on {ip}. Other machines may reach this "
-                  "unauthenticated development service. Use loopback and SSH for private access.",
-                  file=sys.stderr)
         addresses.append(Address(str(ip), int(port)))
     if addresses[0].port == addresses[1].port:
         parser.error("Choose different backend and frontend ports.")
@@ -135,7 +127,7 @@ def windows_job():
 
 def ready(address, path):
     # Direct connection only. A system HTTP proxy must never answer local probes.
-    conn = http.client.HTTPConnection(address.destination, address.port, timeout=0.7)
+    conn = http.client.HTTPConnection(address.host, address.port, timeout=0.7)
     try:
         conn.request("GET", path)
         response = conn.getresponse()

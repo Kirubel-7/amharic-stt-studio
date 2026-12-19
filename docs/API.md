@@ -88,6 +88,216 @@ curl --data-binary @sample.wav -H 'Content-Type: application/octet-stream' \
 curl -X POST http://127.0.0.1:8000/media/MEDIA_ID/convert/speech
 ```
 
+## Discover providers
+
+`GET /providers` returns a JSON array with one entry each for `gemini`,
+`hohe` and `saarai`. Use `id` in project and transcription requests.
+`model_id` identifies the actual model. Cloud revisions are null for Gemini.
+The endpoint accepts loopback requests only and requires no credentials.
+
+Example array entry
+
+```json
+{
+  "id": "gemini",
+  "display_name": "Gemini",
+  "model_id": "gemini-transcribe-1",
+  "provider_type": "cloud",
+  "model_revision": null,
+  "capabilities": {
+    "download": "unsupported",
+    "preload": "unsupported",
+    "unload": "unsupported",
+    "device_selection": "unsupported",
+    "api_key_configuration": "implemented",
+    "connection_test": "planned",
+    "advanced_inference": "unsupported"
+  }
+}
+```
+
+Each capability is `implemented` (available today), `planned` (intended
+for future support) or `unsupported` (outside the provider's current plan).
+Hohe and SaarAI implement download, preload, unload and device selection.
+Both local providers also implement advanced inference settings. Gemini implements credential
+configuration and a metadata connection test. Discovery remains static.
+
+## Configure Gemini
+
+These loopback-only routes apply to the backend OS account across all projects.
+Send keys only in the JSON body. Never include credentials in URLs or logs.
+
+| Method and path | Behavior |
+| --- | --- |
+| `GET /providers/gemini/config` | Read effective configuration without contacting Google. |
+| `PUT /providers/gemini/credentials` | Save or replace the application key using the system credential store. |
+| `DELETE /providers/gemini/credentials` | Remove only the stored application key. Safe to repeat when the store is accessible. |
+| `POST /providers/gemini/test-connection` | Check metadata access using the effective credential. No body required. |
+
+PUT accepts `{"api_key":"<key>"}` with no extra fields. The body limit is
+4096 bytes. The trimmed key must contain 1–512 printable non-space ASCII
+characters. Invalid input returns a sanitized 422. Saving does not test the key.
+PUT and DELETE return 503 if the change cannot be verified. Unlock the store
+and check configuration before retrying.
+
+GET, PUT and DELETE return 200 with the same fields. For example, after
+deleting a stored credential with an environment key still active,
+
+```json
+{
+  "configured": true,
+  "credential_source": "GEMINI_API_KEY",
+  "secure_storage_available": true,
+  "model_id": "gemini-transcribe-1",
+  "provider_type": "cloud"
+}
+```
+
+The source is `stored`, `GEMINI_API_KEY`, `GOOGLE_API_KEY` or `none`, in priority
+order. Availability reflects a successful store read. Writes can still be
+denied. A configured key may be invalid or lack permissions.
+
+Successful metadata check (200)
+
+```json
+{
+  "model_id": "gemini-transcribe-1",
+  "credential_source": "stored",
+  "check": "model_metadata",
+  "transcription_verified": false
+}
+```
+
+The probe uses Google's [models.get](https://aistudio.google.com/api-reference/models/get-model).
+It neither uploads audio nor runs inference. A 404 can mean the model is
+unavailable through this metadata endpoint. It cannot establish whether
+Interactions transcription would succeed. Missing credentials return 409,
+rejected requests 400, invalid credentials 401, denied access 403, quota
+limits 429, connectivity or unexpected responses 502 and timeouts 504.
+
+## Manage local models
+
+All routes require loopback access. Replace `hohe` with `saarai` for SaarAI.
+
+| Request | Behavior |
+| --- | --- |
+| `GET /providers/hohe/status` | Inspect pinned files, active runtime and latest Hohe operation without loading or downloading. |
+| `POST /providers/hohe/download` | Fetch missing or empty files into the Hugging Face cache. |
+| `POST /providers/hohe/preload` | Ensure files exist and initialize or reuse the processor, decoder and acoustic model. |
+| `POST /providers/hohe/unload` | Release Hohe if active. Leaves other providers and cached files alone. |
+
+Preload accepts an optional JSON body such as `{"device":"cpu"}`.
+Omit the device to use the saved preference, then `STT_DEVICE`, then `auto`. Explicit `auto`
+chooses CUDA, MPS, then CPU. Explicit `cuda`, `mps` or `cpu` never falls back.
+A successful preload with an explicit device saves that preference for
+subsequent preloads and transcriptions. Failed loads leave preferences unchanged.
+
+Every accepted POST returns 202 with an operation. For example,
+
+```json
+{"id":"0758bb51-0ba2-421b-bbda-16bea26a6517","action":"download","state":"running","error":null}
+```
+
+Poll the provider's status for the same ID until `succeeded` or `failed`.
+On failure, follow `error` and retry the POST. Only the latest operation
+per provider is retained, and a backend restart clears operation history.
+
+```json
+{
+  "provider_id": "hohe",
+  "download_state": "incomplete",
+  "cached_files": 3,
+  "required_files": 8,
+  "cache_error": null,
+  "runtime_state": "unloaded",
+  "active_model": null,
+  "operation": {
+    "id": "0758bb51-0ba2-421b-bbda-16bea26a6517",
+    "action": "download",
+    "state": "running",
+    "error": null
+  }
+}
+```
+
+Download state is `missing`, `incomplete`, `ready`, or `unknown` when the cache
+cannot be inspected. Counts measure nonempty files, not bytes or time.
+Runtime state is `loaded` or `unloaded` for the requested provider.
+`active_model` reports the process-wide `model_id`, `revision` and actual
+`device` even when a different provider is loaded. Initially `operation` is null.
+
+Duplicate in-flight downloads return the same operation. Other conflicts
+return 409. Local transcription returns 429 while a lifecycle operation holds
+the slot. Cloud providers return 400, unknown IDs 404, invalid device names
+422 and disallowed origins 403. Unavailable hardware fails the accepted
+operation asynchronously. Worker startup failure returns 503.
+
+## Local inference settings
+
+Use `hohe` or `saarai` as the provider ID. These loopback-only routes
+apply across projects. All three return 200 with the same response shape.
+
+| Method and path | Behavior |
+| --- | --- |
+| `GET /providers/{provider_id}/settings` | Read current settings, defaults, effective device preference and constraints. |
+| `PUT /providers/{provider_id}/settings` | Replace preferences. Omitted fields take provider defaults. |
+| `POST /providers/{provider_id}/settings/reset` | Remove the saved row and restore defaults, including device inheritance. |
+
+Example PUT body for Hohe
+
+```json
+{
+  "device": "cpu",
+  "chunk_seconds": 10,
+  "batch_size": 1,
+  "strategy": "beam",
+  "language_model": true,
+  "beam_width": 80,
+  "alpha": 0.3,
+  "beta": 0.5
+}
+```
+
+| Field | Valid values | Default |
+| --- | --- | --- |
+| `device` | `null` inherits the environment. Explicit `auto`, `cpu`, `cuda`, `mps` override it. | `null` |
+| `chunk_seconds` | Integer 5–30, non-overlapping windows | 20 |
+| `batch_size` | Integer 1, 2 or 4 consecutive chunks per acoustic forward pass | 1 |
+| `strategy` | `beam` or `greedy` | `beam` |
+| `language_model` | Boolean. Must be false for greedy. | true |
+| `beam_width` | Integer 2–200 for beam search | 100 |
+| `alpha` | Language-model score weight, 0–2 | Hohe 0.3, SaarAI 0.5 |
+| `beta` | Word insertion bonus, −2 to 3 | Hohe 0.5, SaarAI 1.5 |
+
+Use `{"strategy":"greedy","language_model":false}` for greedy CTC, or
+`{"language_model":false}` for beam search without KenLM. Omit inactive
+parameters or pass null. Active beam and language-model parameters set to
+null resolve to provider defaults. Unknown fields, incompatible combinations
+and invalid ranges return 422. The request limit is 4096 bytes.
+
+Responses contain `provider_id`, `current`, `defaults`, `effective_device` and
+`constraints`. The latter includes JSON Schema properties under `parameters`,
+plus `beam_only` and `requires_language_model` field lists. The effective
+device is the resolved preference before hardware detection, or null for
+an invalid environment value. Use `/status` for the actual loaded device.
+Saving settings does not load, download or evict a model. Hardware checks
+run on the next preload or transcription.
+
+Writes return 409 during local lifecycle work or transcription. Storage
+errors return 503. Gemini settings return 400 and unknown IDs return 404.
+
+For example, send `{"batch_size":2}` to `PUT /providers/hohe/settings` to
+use pairs of chunks with all other defaults. To retain custom choices, edit
+the `current` object from GET and send that whole object as the PUT body.
+The allowed values are in `constraints.parameters.batch_size.enum`.
+Changes apply on the next transcription without reloading a compatible model.
+
+Batching only groups chunks from the same segment. Larger batches may
+improve throughput on some devices but use more memory. A partial final
+batch runs at its actual size. Local inference allocation failures return
+503. Reduce `batch_size` or `chunk_seconds` and retry. Studio never reduces
+the setting automatically or retries a failed batch.
+
 ## Transcribe one segment through the API
 
 Use `POST /transcriptions` directly on the loopback FastAPI server. Open

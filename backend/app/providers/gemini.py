@@ -1,5 +1,4 @@
 import logging
-import os
 import time
 import wave
 from pathlib import Path
@@ -8,6 +7,7 @@ from google import genai
 from google.genai.errors import APIError
 from google.genai.interactions import Interaction
 
+from . import credentials
 from .base import TranscriptionError, TranscriptionProvider, TranscriptionResult
 
 
@@ -19,15 +19,15 @@ class GeminiProvider(TranscriptionProvider):
     MODEL_ID = "gemini-transcribe-1"
 
     def __init__(self):
-        api_key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
+        api_key = credentials.resolve().key
 
         if not api_key:
             raise TranscriptionError(
-                "Set GEMINI_API_KEY or GOOGLE_API_KEY to use Gemini", code="missing_credentials"
+                "Store a Gemini key or set GEMINI_API_KEY or GOOGLE_API_KEY", code="missing_credentials"
             )
 
         self.client = genai.Client(
-            api_key=api_key,
+            api_key=api_key.get_secret_value(),
             http_options={"api_version": "v1beta"}
         )
 

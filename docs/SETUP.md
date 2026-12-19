@@ -138,16 +138,11 @@ To reuse these ports for the terminal session, set
 in PowerShell or `export STT_BACKEND_PORT=8001 STT_FRONTEND_PORT=3000`
 in your shell. Then launch normally.
 
-Use distinct ports from 1 to 65535. Hosts accept local IPv4 or IPv6 addresses
-without brackets, or `localhost` (mapped to 127.0.0.1). The launcher gives
-Vite a single backend target for health, media and transcription requests.
-For wildcard binds, probes and proxy connections use 127.0.0.1 for
-`0.0.0.0` and ::1 for `::`.
-
-**Non-loopback binds can expose unauthenticated services.** The launcher
-warns before starting. Media and transcription still enforce local clients,
-hosts and origins. Use 127.0.0.1 or ::1 for the complete workflow. Direct
-LAN requests may return 403. Keep private VPS access behind an SSH tunnel.
+Use distinct ports from 1 to 65535. The launcher accepts only `127.0.0.1`,
+`::1` or `localhost` (mapped to 127.0.0.1) for both services. Use an SSH
+tunnel for remote access. Even if Vite is manually bound to a LAN interface,
+its API proxy rejects non-loopback connections with 404. Keep the development
+server private because its frontend files can still be served on that interface.
 
 ### Startup troubleshooting
 
@@ -204,18 +199,91 @@ models reside on the server. This alpha has no public hosting or authentication.
 
 ## Models and optional credentials
 
+Open **Settings** and use **Check again** if the local backend is unavailable.
+Model preferences apply across projects. Choose a project's transcription
+provider or override a single segment in **Transcribe & Review**. Changing
+Settings leaves previous transcripts and corrections intact.
+
+### Local Models
+
+- **Download** gets the pinned files without loading the model. The count
+  tracks cached files. A single large file can take longer than all the others.
+- **Preload** prepares the selected model for transcription. Only one local
+  model stays in memory. The loaded badge shows the actual device.
+- **Unload** releases the model and keeps its files. Some device memory may
+  remain allocated. You can also just transcribe and let Studio load on demand.
+- Leave Settings freely during a background operation. Return to check its
+  status. Use **Refresh status** after a disconnect or **Retry** after fixing
+  a reported failure. Wait for local transcription or model work before saving.
+
+Expand **Advanced inference** on a model to edit its preferences. Use
+**Save Changes** to apply them on the next preload or transcription.
+**Discard edits** returns to saved values. **Reset to Defaults** immediately
+restores that model's defaults after confirmation.
+
+Choose **Inherit from environment** for STT_DEVICE, or **Auto** for hardware
+detection. An explicit CPU, CUDA or MPS choice must be available. To switch
+a loaded model now, save and preload again. Windows use 5–30 seconds of audio
+(default 20). Batches group 1, 2 or 4 windows within a segment. Start with 1.
+Local clips need at least 35 ms of audio. A shorter final remainder joins the
+preceding window, which can exceed the configured duration by less than 35 ms.
+Larger batches may improve throughput but need more memory. If memory runs
+out, try a smaller batch, shorter windows or a shorter segment.
+
+Beam search compares 2–200 candidates (default 100). With the language model
+enabled, alpha controls its weight and beta adjusts the word insertion bonus.
+Hohe defaults to 0.3 and 0.5, SaarAI to 0.5 and 1.5. Greedy decoding picks
+the highest-scoring token and hides the beam and language model controls.
+Turning off KenLM does not shrink the set of files Studio downloads.
+Changing decoding or window size can change the text. Try a short segment first.
+
 The first SaarAI or Hohe request may download missing files to the user's
 Hugging Face cache. Keep the same account and cache configuration for reuse.
 After caching, set `HF_HUB_OFFLINE=1` to test offline operation. Device
 selection tries CUDA, MPS and then CPU. Set `STT_DEVICE` to cpu, cuda,
-mps or auto in the launcher terminal before launch. Detection alone cannot
+mps or auto in the launcher terminal before launch. A saved provider device
+overrides this environment variable, including for standalone transcription.
+Before comparing devices using the terminal commands below, check the
+[local inference settings](API.md#local-inference-settings) and set the
+provider device to null to inherit the environment. Detection alone cannot
 verify inference. Test a short prepared segment and inspect its text.
 
+### Cloud Models
+
 Each Gemini user should create a personal [AI Studio key](https://aistudio.google.com/apikey).
-Set it in the launcher terminal **before** starting Studio. The backend
-inherits the key. Never put it
-in frontend variables, source files, shell history or shared logs.
-The backend also accepts GOOGLE_API_KEY. No key is needed for local providers.
+Enter it in the masked field under **Settings → Cloud Models** and choose
+**Save key** or **Replace key**. The app never displays a saved key.
+**Remove stored key** leaves environment credentials in place. Check
+**Source** to see which key is active. **Test connection** checks only
+model metadata access. It sends no audio and cannot verify transcription
+permissions or quota. If native storage is unavailable, use the backend
+environment instructions below or unlock the store and refresh.
+No key is needed for local providers. Rerun backend setup to install
+`keyring==25.7.0` from the core requirements. Use the
+[local Gemini API](API.md#configure-gemini) to save, replace or remove
+the application key. Studio uses the OS account running the backend.
+
+| Platform | Credential store |
+| --- | --- |
+| Windows | Windows Credential Manager, current user on this machine |
+| macOS | Keychain for the current account |
+| Linux desktop | Freedesktop Secret Service on the session D-Bus with an accessible collection |
+| Headless Ubuntu VPS | Use environment variables when no supported desktop store is available. No desktop or session bus is required. |
+
+The OS may ask to unlock the store. If unavailable, check the account,
+session and permissions. Remove any `KEYRING_PROPERTY_*` overrides before
+using native storage. Studio never falls back to a file. A readable stored
+key takes priority over `GEMINI_API_KEY`, then `GOOGLE_API_KEY`. Deleting the
+stored entry leaves both variables untouched. Check the effective source
+after unlocking the store or changing credentials.
+
+Keep the API bound to loopback. Local processes with access to the backend
+can change or use its credential. Avoid shared accounts, exposed proxies,
+request-body tracing and verbose HTTP logs. Never put keys in frontend
+variables, source files, command history or shared logs.
+
+For environment configuration, set the variable in the launcher terminal
+**before** starting Studio. The backend inherits it.
 
 PowerShell supports a hidden prompt.
 

@@ -25,6 +25,7 @@ class ProviderSelectionTests(unittest.TestCase):
             create_provider("unknown")
 
     def test_gemini_reports_missing_credentials(self):
+        self.enterContext(patch("app.providers.credentials._native_store", side_effect=RuntimeError))
         with patch.dict("os.environ", clear=True):
             with self.assertRaisesRegex(TranscriptionError, "GEMINI_API_KEY"):
                 create_provider("gemini")
@@ -37,6 +38,7 @@ class ProviderSelectionTests(unittest.TestCase):
 
 class GeminiContractTests(unittest.TestCase):
     def setUp(self):
+        self.enterContext(patch("app.providers.credentials._native_store", side_effect=RuntimeError))
         with tempfile.NamedTemporaryFile(suffix=".wav", dir=Path.cwd(), delete=False) as temp:
             self.audio = Path(temp.name)
             self.addCleanup(self.audio.unlink)

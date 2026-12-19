@@ -8,6 +8,7 @@ from unittest.mock import MagicMock, Mock, patch
 from app.providers import create_provider, local
 from app.providers.base import TranscriptionError
 from app.providers.device import select_device
+from app.providers.inference import DEFAULTS
 
 
 class LocalLifecycleTests(unittest.TestCase):
@@ -18,6 +19,7 @@ class LocalLifecycleTests(unittest.TestCase):
         fake_soundfile = SimpleNamespace(read=Mock(return_value=(samples, 16000)))
         self.enterContext(patch.dict("sys.modules", {"soundfile": fake_soundfile, "torch": Mock()}))
         self.enterContext(patch.object(local, "_active_model", None))
+        self.enterContext(patch.object(local, "read_settings", side_effect=DEFAULTS.__getitem__))
         self.enterContext(patch.object(local, "select_device", return_value="cpu"))
         self.enterContext(patch.object(local, "empty_device_cache"))
         self.load = self.enterContext(
@@ -32,6 +34,39 @@ class LocalLifecycleTests(unittest.TestCase):
         return local._LoadedModel(
             provider.MODEL_ID, provider.MODEL_REVISION, device, Mock(), Mock(), Mock()
         )
+
+    def test_transcription_reuses_preload_and_unload_waits_for_decode(self):
+        provider = create_provider("saarai")
+        provider.preload("cpu")
+        active = local._active_model
+        entered, release, unloading = Event(), Event(), Event()
+
+        def decode(audio, rate, model):
+            self.assertIs(model, active)
+            entered.set()
+            self.assertTrue(release.wait(5))
+            return "transcript"
+
+        def unload():
+            unloading.set()
+            provider.unload()
+
+        self.decode.side_effect = decode
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            inference = pool.submit(create_provider("saarai").transcribe, self.audio)
+            try:
+                self.assertTrue(entered.wait(5))
+                eviction = pool.submit(unload)
+                self.assertTrue(unloading.wait(5))
+                self.assertFalse(eviction.done())
+                active.decoder.cleanup.assert_not_called()
+            finally:
+                release.set()
+            self.assertEqual(inference.result(timeout=5).text, "transcript")
+            eviction.result(timeout=5)
+        self.load.assert_called_once()
+        active.decoder.cleanup.assert_called_once()
+        self.assertIsNone(local._active_model)
 
     def test_factory_instances_reuse_then_switch_back(self):
         create_provider("saarai").transcribe(self.audio)
@@ -74,6 +109,30 @@ class LocalLifecycleTests(unittest.TestCase):
         self.decode.side_effect = None
         create_provider("hohe").transcribe(self.audio)
         self.assertEqual(self.load.call_count, 2)
+
+    def test_allocation_failure_evicts_without_retry_or_batch_fallback(self):
+        settings = DEFAULTS["hohe"].model_copy(update={"batch_size": 4})
+        for device, failure in (
+            ("cpu", MemoryError()),
+            ("cpu", RuntimeError("DefaultCPUAllocator: can't allocate memory")),
+            ("cuda", RuntimeError("CUDA out of memory")),
+            ("mps", RuntimeError("MPS backend out of memory")),
+        ):
+            with (
+                self.subTest(device=device),
+                patch.object(local, "read_settings", return_value=settings),
+                patch.object(local, "select_device", return_value=device),
+                patch.object(local, "empty_device_cache") as cleanup,
+            ):
+                self.decode.reset_mock()
+                self.decode.side_effect = failure
+                with self.assertRaisesRegex(TranscriptionError, "batch_size or chunk_seconds") as caught:
+                    create_provider("hohe").transcribe(self.audio)
+                self.assertEqual(caught.exception.code, "out_of_memory")
+                self.decode.assert_called_once()
+                self.assertEqual(self.decode.call_args.args[-1].settings.batch_size, 4)
+                self.assertIsNone(local._active_model)
+                cleanup.assert_called_once_with(device)
 
     def test_mps_failure_tells_caller_to_retry_on_cpu(self):
         with patch.object(local, "select_device", return_value="mps"):

@@ -5,12 +5,20 @@ from .base import TranscriptionError
 
 
 Device = Literal["cuda", "mps", "cpu"]
+DeviceRequest = Literal["auto", "cpu", "cuda", "mps"]
 
 
-def select_device() -> Device:
+def device_preference(requested: DeviceRequest | None) -> DeviceRequest:
+    value = requested if requested is not None else os.environ.get("STT_DEVICE", "auto")
+    if value not in ("auto", "cpu", "cuda", "mps"):
+        raise TranscriptionError("STT_DEVICE must be auto, cuda, mps, or cpu", code="device_unavailable")
+    return value
+
+
+def select_device(requested: DeviceRequest | None = None) -> Device:
     import torch
 
-    requested = os.environ.get("STT_DEVICE", "auto")
+    requested = device_preference(requested)
     if requested == "cpu":
         return "cpu"
     if requested in ("auto", "cuda") and torch.cuda.is_available():
@@ -19,9 +27,7 @@ def select_device() -> Device:
         return "mps"
     if requested == "auto":
         return "cpu"
-    if requested in ("cuda", "mps"):
-        raise TranscriptionError(f"STT_DEVICE={requested} is unavailable. Use STT_DEVICE=cpu or auto")
-    raise TranscriptionError("STT_DEVICE must be auto, cuda, mps, or cpu")
+    raise TranscriptionError(f"Device {requested} is unavailable. Choose cpu or auto.", code="device_unavailable")
 
 
 def synchronize(device: Device) -> None:

@@ -3,7 +3,7 @@ import type { FormEvent, ReactNode } from 'react'
 import { Link, NavLink, Navigate, Route, Routes, useNavigate } from 'react-router'
 import {
   ArrowDownToLine, ArrowRight, AudioLines, ChevronRight, FileAudio,
-  FolderOpen, ListChecks, Plus, RefreshCw, Scissors, Search, Server, Settings2,
+  FolderOpen, ListChecks, Plus, RefreshCw, Scissors, Search, Server,
 } from 'lucide-react'
 import { healthLabel, useBackendHealth } from './health'
 import type { Health } from './health'
@@ -17,6 +17,8 @@ import { SegmentWorkspace } from './SegmentWorkspace'
 import { createSegmentDraft } from './segments'
 import type { SegmentDraft } from './segments'
 import { transcribe } from './transcription'
+import { discover, type Model } from './providers'
+import { ModelSettings } from './ModelSettings'
 import { Badge, Button, Dialog, EmptyState, Input, Progress } from './ui'
 import { createProject as createRemoteProject, createSaveQueue, getMedia, getProject, hasSpeech, listProjects, projectContent, saveProject } from './projects'
 import type { ProjectRecord } from './projects'
@@ -54,6 +56,18 @@ export function App() {
   const active = projects.find((project) => project.id === activeId)
   const activePreparation = activeId ? preparations[activeId] : undefined
   const { health, retry } = useBackendHealth()
+  const [models, setModels] = useState<Model[]>([])
+  const [registryError, setRegistryError] = useState('')
+  useEffect(() => {
+    if (health !== 'online') return
+    const controller = new AbortController()
+    void discover(controller.signal).then(rows => {
+      if (!controller.signal.aborted) { setModels(rows); setRegistryError('') }
+    }).catch(() => {
+      if (!controller.signal.aborted) setRegistryError('Could not load the provider registry. Check the backend again.')
+    })
+    return () => controller.abort()
+  }, [health])
   const navigate = useNavigate()
 
   useEffect(() => saves.subscribe(() => setSaveVersion((version) => version + 1)), [saves])
@@ -177,12 +191,15 @@ export function App() {
                     setSegmentation((previous) => ({ ...previous, [activeId]: draft }))
                   }}
                 /> : step.path === 'review'
-                  ? <ReviewWorkspace projectId={activeId} preparation={activePreparation} store={reviewStore} />
+                  ? <ReviewWorkspace projectId={activeId} preparation={activePreparation} store={reviewStore} models={models} />
                   : activeId ? <ExportWorkspace key={activeId} id={activeId} saves={saves} /> : undefined}
             </Workspace>
           } />
         ))}
-        <Route path="/settings" element={<Settings health={health} retry={retry} />} />
+        <Route path="/settings" element={<Settings health={health} retry={retry}>
+          {registryError && <p role="alert" className="prepare-error">{registryError}</p>}
+          <ModelSettings models={models} online={health === 'online' && !registryError} transcribing={!!review.active} />
+        </Settings>} />
         <Route path="*" element={<Navigate to="/projects" replace />} />
       </Routes>
     </>
@@ -300,25 +317,21 @@ function Workspace({ active, step, media, children }: {
   )
 }
 
-function Settings({ health, retry }: { health: Health; retry: () => void }) {
+function Settings({ health, retry, children }: { health: Health; retry: () => void; children: ReactNode }) {
   return (
     <main id="main" tabIndex={-1} className="content settings">
-      <div className="page-heading"><div><h1>Settings</h1><p>Check the connection to your local backend.</p></div></div>
+      <div className="page-heading"><div><h1>Settings</h1><p>Manage transcription models and preferences across all projects.</p></div></div>
       <section className="panel settings-card">
         <div className="settings-heading">
           <Server size={20} />
           <h2>Local backend</h2>
           <HealthBadge health={health} />
+          <Button className="sm:ml-auto" onClick={retry} disabled={health === 'checking'}><RefreshCw size={15} /> Check again</Button>
         </div>
         {health === 'checking' && <Progress label="Checking backend connection" />}
-        {health === 'online' && <p>The health check passed.</p>}
         {health === 'offline' && <p role="alert">Start FastAPI on port 8000, then check again. You can keep using Projects and the workspace while it is offline.</p>}
-        <Button onClick={retry} disabled={health === 'checking'}><RefreshCw size={15} /> Check again</Button>
       </section>
-      <section className="panel settings-card">
-        <div className="settings-heading"><Settings2 size={20} /><h2>Provider and device settings</h2></div>
-        <p>Configuration controls will be available here in a later phase.</p>
-      </section>
+      {children}
     </main>
   )
 }
