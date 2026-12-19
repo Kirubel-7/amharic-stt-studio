@@ -49,7 +49,7 @@ _LOCAL = ProviderCapabilities(
 _PROVIDERS: dict[ProviderName, _Registration] = {
     "gemini": _Registration(
         GeminiProvider, "Gemini", "cloud",
-        ProviderCapabilities(api_key_configuration="implemented", connection_test="planned"),
+        ProviderCapabilities(api_key_configuration="implemented", connection_test="implemented"),
     ),
     "hohe": _Registration(HoheProvider, "Hohe", "local", _LOCAL),
     "saarai": _Registration(SaarAIProvider, "SaarAI", "local", _LOCAL),

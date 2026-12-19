@@ -13,6 +13,7 @@ from app.providers.local import LocalCTCProvider
 
 class ProviderRegistryTests(unittest.TestCase):
     def test_registry_matches_schema_and_factory(self):
+        self.enterContext(patch("app.providers.credentials._native_store", side_effect=RuntimeError))
         expected = {
             "gemini": ("Gemini", "cloud", GeminiProvider),
             "hohe": ("Hohe", "local", HoheProvider),
@@ -54,7 +55,7 @@ class ProviderRegistryTests(unittest.TestCase):
                 "unload": "implemented" if local else "unsupported",
                 "device_selection": "implemented" if local else "unsupported",
                 "api_key_configuration": "unsupported" if local else "implemented",
-                "connection_test": "unsupported" if local else "planned",
+                "connection_test": "unsupported" if local else "implemented",
                 "advanced_inference": "planned" if local else "unsupported",
             })
         self.assertEqual(client.post("/providers").status_code, 405)

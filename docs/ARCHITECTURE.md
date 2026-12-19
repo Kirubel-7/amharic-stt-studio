@@ -128,8 +128,30 @@ synchronously for one transcript per request.
 Google documents an eight-hour model limit in verbatim mode and recommends
 background processing for multi-hour recordings. This endpoint stays
 synchronous. Smaller ranges keep requests within practical network,
-quota, and timeout constraints. Set the Gemini API key in the backend
-environment before starting FastAPI. [Gemini transcription guide](https://aistudio.google.com/docs/transcribe)
+quota, and timeout constraints. [Gemini transcription guide](https://aistudio.google.com/docs/transcribe)
+
+## Gemini credentials
+
+`providers/credentials.py` serializes native credential operations with
+a process-local lock. Each new Gemini provider and connection probe resolves
+the stored application key first, then `GEMINI_API_KEY`, then `GOOGLE_API_KEY`.
+An unreadable store allows environment fallback. A rejected key never triggers
+a retry under another identity. Existing in-flight clients keep their key.
+
+The application directly selects a platform-specific backend from the pinned
+[keyring package](https://keyring.readthedocs.io/en/latest/). It bypasses
+plugin selection and chained backends, rejects property overrides, checks
+backend availability and verifies changes by reading the entry back.
+Windows uses the pinned backend's single-target CredWrite helper with
+local-machine persistence to avoid copying a replaced secret to a second
+target. Review this private helper when upgrading keyring.
+
+`app/cloud.py` uses the existing local-only dependency and sync handlers.
+Secrets remain separate from response schemas, project storage and exports.
+Validation errors discard the submitted input. The metadata probe sends the
+key in a header over HTTPS with redirects disabled, a 5-second connect
+timeout and a 10-second read timeout. Only a matching model name is accepted.
+The API exposes fixed messages and discards remote response details.
 
 
 ## Model management

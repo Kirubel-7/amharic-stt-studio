@@ -212,10 +212,32 @@ mps or auto in the launcher terminal before launch. Detection alone cannot
 verify inference. Test a short prepared segment and inspect its text.
 
 Each Gemini user should create a personal [AI Studio key](https://aistudio.google.com/apikey).
-Set it in the launcher terminal **before** starting Studio. The backend
-inherits the key. Never put it
-in frontend variables, source files, shell history or shared logs.
-The backend also accepts GOOGLE_API_KEY. No key is needed for local providers.
+No key is needed for local providers. Rerun backend setup to install
+`keyring==25.7.0` from the core requirements. Use the
+[local Gemini API](API.md#configure-gemini) to save, replace or remove
+the application key. Studio uses the OS account running the backend.
+
+| Platform | Credential store |
+| --- | --- |
+| Windows | Windows Credential Manager, current user on this machine |
+| macOS | Keychain for the current account |
+| Linux desktop | Freedesktop Secret Service on the session D-Bus with an accessible collection |
+| Headless Ubuntu VPS | Use environment variables when no supported desktop store is available. No desktop or session bus is required. |
+
+The OS may ask to unlock the store. If unavailable, check the account,
+session and permissions. Remove any `KEYRING_PROPERTY_*` overrides before
+using native storage. Studio never falls back to a file. A readable stored
+key takes priority over `GEMINI_API_KEY`, then `GOOGLE_API_KEY`. Deleting the
+stored entry leaves both variables untouched. Check the effective source
+after unlocking the store or changing credentials.
+
+Keep the API bound to loopback. Local processes with access to the backend
+can change or use its credential. Avoid shared accounts, exposed proxies,
+request-body tracing and verbose HTTP logs. Never put keys in frontend
+variables, source files, command history or shared logs.
+
+For environment configuration, set the variable in the launcher terminal
+**before** starting Studio. The backend inherits it.
 
 PowerShell supports a hidden prompt.
 

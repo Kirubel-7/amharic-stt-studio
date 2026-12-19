@@ -81,7 +81,7 @@ def provider_failure(provider: ProviderName, error: TranscriptionError) -> HTTPE
     # Provider diagnostics may contain filesystem paths or request details.
     match error.code, error.upstream_status:
         case "missing_credentials", _:
-            return HTTPException(503, "Set GEMINI_API_KEY or GOOGLE_API_KEY in the backend environment and restart it.")
+            return HTTPException(503, "Unlock the credential store, save a Gemini key or set GEMINI_API_KEY or GOOGLE_API_KEY.")
         case "upstream_error", 429:
             return HTTPException(429, "Gemini quota or rate limit reached. Check the project's quota and retry after it resets.")
         case "upstream_error", 401 | 403:

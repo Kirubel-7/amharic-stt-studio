@@ -136,6 +136,7 @@ class TranscriptionEndpointTests(unittest.TestCase):
 
     def test_missing_credentials_reject_before_extraction(self):
         with (
+            patch("app.providers.credentials._native_store", side_effect=RuntimeError),
             patch.dict(os.environ, {"GEMINI_API_KEY": "", "GOOGLE_API_KEY": ""}),
             patch.object(transcriptions, "extract_segment") as extract,
         ):

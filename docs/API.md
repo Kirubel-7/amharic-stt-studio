@@ -119,8 +119,61 @@ Example array entry
 Each capability is `implemented` (available today), `planned` (intended
 for future support) or `unsupported` (outside the provider's current plan).
 Hohe and SaarAI implement download, preload, unload and device selection.
-Advanced inference controls remain planned. Gemini reads `GEMINI_API_KEY`
-or `GOOGLE_API_KEY` from the backend environment. Discovery remains static.
+Advanced inference controls remain planned. Gemini implements credential
+configuration and a metadata connection test. Discovery remains static.
+
+## Configure Gemini
+
+These loopback-only routes apply to the backend OS account across all projects.
+Send keys only in the JSON body. Never include credentials in URLs or logs.
+
+| Method and path | Behavior |
+| --- | --- |
+| `GET /providers/gemini/config` | Read effective configuration without contacting Google. |
+| `PUT /providers/gemini/credentials` | Save or replace the application key using the system credential store. |
+| `DELETE /providers/gemini/credentials` | Remove only the stored application key. Safe to repeat when the store is accessible. |
+| `POST /providers/gemini/test-connection` | Check metadata access using the effective credential. No body required. |
+
+PUT accepts `{"api_key":"<key>"}` with no extra fields. The body limit is
+4096 bytes. The trimmed key must contain 1–512 printable non-space ASCII
+characters. Invalid input returns a sanitized 422. Saving does not test the key.
+PUT and DELETE return 503 if the change cannot be verified. Unlock the store
+and check configuration before retrying.
+
+GET, PUT and DELETE return 200 with the same fields. For example, after
+deleting a stored credential with an environment key still active,
+
+```json
+{
+  "configured": true,
+  "credential_source": "GEMINI_API_KEY",
+  "secure_storage_available": true,
+  "model_id": "gemini-transcribe-1",
+  "provider_type": "cloud"
+}
+```
+
+The source is `stored`, `GEMINI_API_KEY`, `GOOGLE_API_KEY` or `none`, in priority
+order. Availability reflects a successful store read. Writes can still be
+denied. A configured key may be invalid or lack permissions.
+
+Successful metadata check (200)
+
+```json
+{
+  "model_id": "gemini-transcribe-1",
+  "credential_source": "stored",
+  "check": "model_metadata",
+  "transcription_verified": false
+}
+```
+
+The probe uses Google's [models.get](https://aistudio.google.com/api-reference/models/get-model).
+It neither uploads audio nor runs inference. A 404 can mean the model is
+unavailable through this metadata endpoint. It cannot establish whether
+Interactions transcription would succeed. Missing credentials return 409,
+rejected requests 400, invalid credentials 401, denied access 403, quota
+limits 429, connectivity or unexpected responses 502 and timeouts 504.
 
 ## Manage local models
 
