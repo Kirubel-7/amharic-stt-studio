@@ -7,10 +7,11 @@ from .base import TranscriptionError
 Device = Literal["cuda", "mps", "cpu"]
 
 
-def select_device() -> Device:
+def select_device(requested: Device | Literal["auto"] | None = None) -> Device:
     import torch
 
-    requested = os.environ.get("STT_DEVICE", "auto")
+    if requested is None:
+        requested = os.environ.get("STT_DEVICE", "auto")
     if requested == "cpu":
         return "cpu"
     if requested in ("auto", "cuda") and torch.cuda.is_available():

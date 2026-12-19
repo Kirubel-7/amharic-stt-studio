@@ -49,9 +49,9 @@ class ProviderRegistryTests(unittest.TestCase):
             })
             local = row["id"] != "gemini"
             self.assertEqual(row["capabilities"], {
-                "download": "planned" if local else "unsupported",
-                "preload": "planned" if local else "unsupported",
-                "unload": "planned" if local else "unsupported",
+                "download": "implemented" if local else "unsupported",
+                "preload": "implemented" if local else "unsupported",
+                "unload": "implemented" if local else "unsupported",
                 "device_selection": "implemented" if local else "unsupported",
                 "api_key_configuration": "unsupported" if local else "implemented",
                 "connection_test": "unsupported" if local else "planned",

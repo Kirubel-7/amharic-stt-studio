@@ -33,6 +33,39 @@ class LocalLifecycleTests(unittest.TestCase):
             provider.MODEL_ID, provider.MODEL_REVISION, device, Mock(), Mock(), Mock()
         )
 
+    def test_transcription_reuses_preload_and_unload_waits_for_decode(self):
+        provider = create_provider("saarai")
+        provider.preload("cpu")
+        active = local._active_model
+        entered, release, unloading = Event(), Event(), Event()
+
+        def decode(audio, rate, model):
+            self.assertIs(model, active)
+            entered.set()
+            self.assertTrue(release.wait(5))
+            return "transcript"
+
+        def unload():
+            unloading.set()
+            provider.unload()
+
+        self.decode.side_effect = decode
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            inference = pool.submit(create_provider("saarai").transcribe, self.audio)
+            try:
+                self.assertTrue(entered.wait(5))
+                eviction = pool.submit(unload)
+                self.assertTrue(unloading.wait(5))
+                self.assertFalse(eviction.done())
+                active.decoder.cleanup.assert_not_called()
+            finally:
+                release.set()
+            self.assertEqual(inference.result(timeout=5).text, "transcript")
+            eviction.result(timeout=5)
+        self.load.assert_called_once()
+        active.decoder.cleanup.assert_called_once()
+        self.assertIsNone(local._active_model)
+
     def test_factory_instances_reuse_then_switch_back(self):
         create_provider("saarai").transcribe(self.audio)
         saarai = local._active_model

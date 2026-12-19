@@ -118,11 +118,66 @@ Example array entry
 
 Each capability is `implemented` (available today), `planned` (intended
 for future support) or `unsupported` (outside the provider's current plan).
-Implemented configuration uses backend environment variables only
-(`STT_DEVICE` locally and `GEMINI_API_KEY` or `GOOGLE_API_KEY` for Gemini).
-Both local providers have planned download, preload, unload and advanced
-inference controls. Automatic downloads during transcription still work.
-Discovery reports no installation, credential or connectivity status.
+Hohe and SaarAI implement download, preload, unload and device selection.
+Advanced inference controls remain planned. Gemini reads `GEMINI_API_KEY`
+or `GOOGLE_API_KEY` from the backend environment. Discovery remains static.
+
+## Manage local models
+
+All routes require loopback access. Replace `hohe` with `saarai` for SaarAI.
+
+| Request | Behavior |
+| --- | --- |
+| `GET /providers/hohe/status` | Inspect pinned files, active runtime and latest Hohe operation without loading or downloading. |
+| `POST /providers/hohe/download` | Fetch missing or empty files into the Hugging Face cache. |
+| `POST /providers/hohe/preload` | Ensure files exist and initialize or reuse the processor, decoder and acoustic model. |
+| `POST /providers/hohe/unload` | Release Hohe if active. Leaves other providers and cached files alone. |
+
+Preload accepts an optional JSON body such as `{"device":"cpu"}`.
+Omit the device to respect `STT_DEVICE` (default `auto`). Explicit `auto`
+chooses CUDA, MPS, then CPU. Explicit `cuda`, `mps` or `cpu` never falls back.
+The override applies only to this preload. Subsequent transcription still
+uses the environment and may switch devices.
+
+Every accepted POST returns 202 with an operation. For example,
+
+```json
+{"id":"0758bb51-0ba2-421b-bbda-16bea26a6517","action":"download","state":"running","error":null}
+```
+
+Poll the provider's status for the same ID until `succeeded` or `failed`.
+On failure, follow `error` and retry the POST. Only the latest operation
+per provider is retained, and a backend restart clears operation history.
+
+```json
+{
+  "provider_id": "hohe",
+  "download_state": "incomplete",
+  "cached_files": 3,
+  "required_files": 8,
+  "cache_error": null,
+  "runtime_state": "unloaded",
+  "active_model": null,
+  "operation": {
+    "id": "0758bb51-0ba2-421b-bbda-16bea26a6517",
+    "action": "download",
+    "state": "running",
+    "error": null
+  }
+}
+```
+
+Download state is `missing`, `incomplete`, `ready`, or `unknown` when the cache
+cannot be inspected. Counts measure nonempty files, not bytes or time.
+Runtime state is `loaded` or `unloaded` for the requested provider.
+`active_model` reports the process-wide `model_id`, `revision` and actual
+`device` even when a different provider is loaded. Initially `operation` is null.
+
+Duplicate in-flight downloads return the same operation. Other conflicts
+return 409. Local transcription returns 429 while a lifecycle operation holds
+the slot. Cloud providers return 400, unknown IDs 404, invalid device names
+422 and disallowed origins 403. Unavailable hardware fails the accepted
+operation asynchronously. Worker startup failure returns 503.
 
 ## Transcribe one segment through the API
 

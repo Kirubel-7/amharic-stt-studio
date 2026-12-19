@@ -43,7 +43,7 @@ class _Registration:
 
 
 _LOCAL = ProviderCapabilities(
-    download="planned", preload="planned", unload="planned",
+    download="implemented", preload="implemented", unload="implemented",
     device_selection="implemented", advanced_inference="planned",
 )
 _PROVIDERS: dict[ProviderName, _Registration] = {
@@ -71,12 +71,15 @@ def list_providers() -> list[ProviderMetadata]:
     ]
 
 
-def create_provider(name: str) -> TranscriptionProvider:
-    """Create exactly the requested provider."""
+def provider_class(name: str) -> type[GeminiProvider | LocalCTCProvider]:
     try:
-        provider = _PROVIDERS[cast(ProviderName, name)].provider
+        return _PROVIDERS[cast(ProviderName, name)].provider
     except KeyError:
         raise TranscriptionError(
             f"Unknown transcription provider {name!r}. Choose from {', '.join(_PROVIDERS)}"
         ) from None
-    return provider()
+
+
+def create_provider(name: str) -> TranscriptionProvider:
+    """Create exactly the requested provider."""
+    return provider_class(name)()

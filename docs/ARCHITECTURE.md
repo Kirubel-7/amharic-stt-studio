@@ -143,6 +143,34 @@ Project and transcription schemas share its `ProviderName` type.
 checking credentials, selecting devices, accessing the model cache or
 contacting external services. The frontend still uses its existing labels.
 
+### Local lifecycle
+
+`app/lifecycle.py` runs management operations on one background thread.
+The API reserves the same nonblocking local slot used before segment
+extraction, including during explicit downloads. Conflicting work is
+rejected before submission. Gemini keeps independent admission slots.
+The worker publishes the terminal result and releases admission together
+under a short lock. Run one backend process. Operations are in memory and
+cannot resume automatically after restart.
+
+`LocalCTCProvider` uses one required-file list for cache inspection,
+explicit downloads and automatic acquisition during loading. The Hub cache
+lookup uses the exact revision and never fetches metadata. A complete cache
+skips the download helper entirely. File presence and nonzero size cannot
+guarantee content integrity. Status runs in a synchronous FastAPI handler
+and reads the published model identity without waiting for inference.
+
+The existing local lock protects downloads, switching, unloading and
+the full decode, including calls outside the API. Preload and transcription
+reuse the same instance only when model ID, revision and resolved device
+match. An unavailable device fails before eviction. A switch releases the
+old model before loading its replacement, so a failed load leaves an empty
+slot for retry. Unload drops model and processor references, cleans the
+decoder and asks CUDA or MPS to release unused cache. Allocator or driver
+memory can remain. No operation deletes model files.
+
+### Inference and caching
+
 Both local providers use CTC beam search with width 100. SaarAI loads the saved
 four-gram decoder and UTF-8 unigrams. Hohe builds a five-gram KenLM decoder
 with alpha 0.3 and beta 0.5 and removes control markers from text.

@@ -9,13 +9,14 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, StringConstraints, model_validator
 
+from .lifecycle import local_slots as _local_slots, router as lifecycle_router
 from .media import executable, local_only, media_folder, metadata, run_tool, staging_folder
 from .providers import ProviderMetadata, ProviderName, TranscriptionError, create_provider, list_providers
 
 
 router = APIRouter(dependencies=[Depends(local_only)])
 logger = logging.getLogger(__name__)
-_local_slots = BoundedSemaphore(1)
+router.include_router(lifecycle_router)
 _gemini_slots = BoundedSemaphore(2)
 _frames_per_ms = 16
 

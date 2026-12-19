@@ -36,6 +36,12 @@ class _LoadedModel:
 _active_model: _LoadedModel | None = None
 
 
+def active_identity() -> tuple[str, str, Device] | None:
+    # Snapshot a single published reference without waiting for inference.
+    active = _active_model
+    return (active.model_id, active.revision, active.device) if active else None
+
+
 def _release_active_model() -> None:
     global _active_model
     active = _active_model
@@ -55,6 +61,63 @@ class LocalCTCProvider(TranscriptionProvider):
     DECODER_FILES: tuple[str, ...]
     CHUNK_SECONDS = 20
     BEAM_WIDTH = 100
+
+    @classmethod
+    def required_files(cls) -> tuple[str, ...]:
+        return _acoustic_files + cls.DECODER_FILES
+
+    @classmethod
+    def cached_files(cls, *, repair: bool = False) -> dict[str, Path]:
+        from huggingface_hub import try_to_load_from_cache
+
+        files = {}
+        for name in cls.required_files():
+            path = try_to_load_from_cache(cls.MODEL_ID, name, revision=cls.MODEL_REVISION)
+            present = isinstance(path, str) and Path(path).is_file()
+            if present and Path(path).stat().st_size:
+                files[name] = Path(path)
+            elif repair:
+                from huggingface_hub import hf_hub_download
+
+                files[name] = Path(hf_hub_download(
+                    cls.MODEL_ID, name, revision=cls.MODEL_REVISION, force_download=present,
+                ))
+                if not files[name].stat().st_size:
+                    raise OSError("Empty model file")
+        return files
+
+    @classmethod
+    def _ensure_snapshot(cls) -> Path:
+        return cls.cached_files(repair=True)["config.json"].parent
+
+    def download(self) -> None:
+        with _local_lock:
+            self._ensure_snapshot()
+
+    def preload(self, device: Device) -> None:
+        with _local_lock:
+            try:
+                self._ensure_loaded(device)
+                return
+            except Exception as exc:
+                error = type(exc).__name__
+            # Drop the traceback and any partially initialized tensors first.
+            empty_device_cache(device)
+            raise TranscriptionError(f"Preload failed on {device} ({error})", code="model_unavailable")
+
+    def unload(self) -> None:
+        with _local_lock:
+            if _active_model and _active_model.model_id == self.MODEL_ID:
+                _release_active_model()
+
+    def _ensure_loaded(self, device: Device) -> bool:
+        """Return whether the existing model was reused. Caller holds _local_lock."""
+        global _active_model
+        if active_identity() == (self.MODEL_ID, self.MODEL_REVISION, device):
+            return True
+        _release_active_model()
+        _active_model = self._load_model(device)
+        return False
 
     def transcribe(self, audio_path: Path) -> TranscriptionResult:
         request_start = time.perf_counter()
@@ -83,20 +146,11 @@ class LocalCTCProvider(TranscriptionProvider):
     def _transcribe_locked(
         self, audio: Any, sample_rate: int, device: Device, request_start: float
     ) -> TranscriptionResult:
-        global _active_model
-        load_seconds = 0.0
-        reused = _active_model is not None and (
-            _active_model.model_id, _active_model.revision, _active_model.device
-        ) == (
-            self.MODEL_ID, self.MODEL_REVISION, device,
-        )
         stage = "loading"
         try:
-            if not reused:
-                _release_active_model()
-                start = time.perf_counter()
-                _active_model = self._load_model(device)
-                load_seconds = time.perf_counter() - start
+            start = time.perf_counter()
+            reused = self._ensure_loaded(device)
+            load_seconds = 0.0 if reused else time.perf_counter() - start
             assert _active_model is not None
             stage = "inference"
             start = time.perf_counter()
@@ -133,16 +187,11 @@ class LocalCTCProvider(TranscriptionProvider):
         try:
             import kenlm  # pyctcdecode only warns if KenLM is missing.
             import pyctcdecode
-            from huggingface_hub import hf_hub_download
             from transformers import AutoModelForCTC
         except (ImportError, OSError) as exc:
             raise TranscriptionError(f"Check local ASR dependencies in README.md ({exc})") from exc
 
-        config = hf_hub_download(self.MODEL_ID, "config.json", revision=self.MODEL_REVISION)
-        snapshot = Path(config).parent
-        for filename in (*_acoustic_files, *self.DECODER_FILES):
-            if not (snapshot / filename).is_file():
-                hf_hub_download(self.MODEL_ID, filename, revision=self.MODEL_REVISION)
+        snapshot = self._ensure_snapshot()
         processor, decoder = self._load_decoder(snapshot)
         try:
             model = AutoModelForCTC.from_pretrained(snapshot).to(device).eval()
