@@ -109,6 +109,9 @@ def initialize():
     DATABASE.parent.mkdir(parents=True, exist_ok=True)
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
+        db.execute("""CREATE TABLE IF NOT EXISTS inference_settings (
+            provider_id TEXT PRIMARY KEY, settings TEXT NOT NULL
+        )""")
         db.execute("""CREATE TABLE IF NOT EXISTS projects (
             id TEXT PRIMARY KEY, title TEXT NOT NULL, created_at TEXT NOT NULL,
             updated_at TEXT NOT NULL, revision INTEGER NOT NULL,

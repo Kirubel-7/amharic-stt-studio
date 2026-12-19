@@ -1,5 +1,6 @@
 """Process-local management of the same model used by segment transcription."""
 import logging
+import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from threading import BoundedSemaphore, Lock
@@ -11,7 +12,8 @@ from pydantic import BaseModel, ConfigDict
 
 from .providers import provider_class
 from .providers.base import TranscriptionError
-from .providers.device import Device, select_device
+from .providers.device import Device, DeviceRequest, device_preference
+from .providers.inference import DEFAULTS, InferenceSettings, read_settings, save_settings
 from .providers.local import LocalCTCProvider, active_identity
 
 
@@ -21,7 +23,6 @@ _worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="model")
 _state_lock = Lock()
 logger = logging.getLogger(__name__)
 Action = Literal["download", "preload", "unload"]
-DeviceRequest = Literal["auto", "cpu", "cuda", "mps"]
 
 
 class PreloadRequest(BaseModel):
@@ -69,6 +70,64 @@ def _local(provider_id: str) -> type[LocalCTCProvider]:
     return cls
 
 
+class SettingsResponse(BaseModel):
+    provider_id: str
+    current: InferenceSettings
+    defaults: InferenceSettings
+    effective_device: DeviceRequest | None
+    constraints: dict
+
+
+def _settings_response(provider_id: str, current: InferenceSettings) -> SettingsResponse:
+    try:
+        preference = device_preference(current.device)
+    except TranscriptionError:
+        preference = None  # An invalid STT_DEVICE must not prevent correcting the preference.
+    return SettingsResponse(
+        provider_id=provider_id, current=current, defaults=DEFAULTS[provider_id],
+        effective_device=preference,
+        constraints={
+            "parameters": InferenceSettings.model_json_schema()["properties"],
+            "beam_only": ["beam_width", "language_model"],
+            "requires_language_model": ["alpha", "beta"],
+        },
+    )
+
+
+@router.get("/settings")
+def settings(provider_id: str) -> SettingsResponse:
+    _local(provider_id)
+    try:
+        current = read_settings(provider_id)
+    except (sqlite3.Error, ValueError):
+        raise HTTPException(503, "Cannot read inference settings. Check storage or reset the provider.") from None
+    return _settings_response(provider_id, current)
+
+
+def _write_settings(provider_id: str, body: InferenceSettings | None) -> SettingsResponse:
+    _local(provider_id)
+    if not local_slots.acquire(blocking=False):
+        raise HTTPException(409, "Local model busy. Retry after the current operation or transcription.")
+    try:
+        current = body.resolved(provider_id) if body else None
+        save_settings(provider_id, current)
+        return _settings_response(provider_id, current or DEFAULTS[provider_id])
+    except sqlite3.Error:
+        raise HTTPException(503, "Cannot save inference settings. Check database access and disk space.") from None
+    finally:
+        local_slots.release()
+
+
+@router.put("/settings", max_body_size=4096)
+def replace_settings(provider_id: str, body: InferenceSettings) -> SettingsResponse:
+    return _write_settings(provider_id, body)
+
+
+@router.post("/settings/reset")
+def reset_settings(provider_id: str) -> SettingsResponse:
+    return _write_settings(provider_id, None)
+
+
 @router.get("/status")
 def status(provider_id: str) -> ModelStatus:
     cls = _local(provider_id)
@@ -96,14 +155,17 @@ def _run(provider_id: str, provider: LocalCTCProvider, op: Operation, device: De
         if op.action == "download":
             provider.download()
         elif op.action == "preload":
-            try:
-                selected = select_device(device)
-            except TranscriptionError as exc:
-                error = str(exc)
-            else:
-                provider.preload(selected)
+            applied = provider.preload(device)
+            if device is not None:
+                save_settings(provider_id, applied)
         else:
             provider.unload()
+    except TranscriptionError as exc:
+        error = str(exc) if exc.code == "device_unavailable" else (
+            "Check local dependencies, download the model files and retry on CPU with enough memory."
+        )
+    except sqlite3.Error:
+        error = "Cannot access inference settings. Check database access and disk space."
     except ImportError:
         error = "Install the local ASR dependencies from requirements-local.txt and restart the backend."
     except Exception as exc:

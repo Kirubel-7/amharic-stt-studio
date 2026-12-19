@@ -56,7 +56,7 @@ class ProviderRegistryTests(unittest.TestCase):
                 "device_selection": "implemented" if local else "unsupported",
                 "api_key_configuration": "unsupported" if local else "implemented",
                 "connection_test": "unsupported" if local else "implemented",
-                "advanced_inference": "planned" if local else "unsupported",
+                "advanced_inference": "implemented" if local else "unsupported",
             })
         self.assertEqual(client.post("/providers").status_code, 405)
         self.assertEqual(client.get("/providers", headers={"Sec-Fetch-Site": "cross-site"}).status_code, 403)

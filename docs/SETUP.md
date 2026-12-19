@@ -208,7 +208,11 @@ The first SaarAI or Hohe request may download missing files to the user's
 Hugging Face cache. Keep the same account and cache configuration for reuse.
 After caching, set `HF_HUB_OFFLINE=1` to test offline operation. Device
 selection tries CUDA, MPS and then CPU. Set `STT_DEVICE` to cpu, cuda,
-mps or auto in the launcher terminal before launch. Detection alone cannot
+mps or auto in the launcher terminal before launch. A saved provider device
+overrides this environment variable, including for standalone transcription.
+Before comparing devices using the terminal commands below, check the
+[local inference settings](API.md#local-inference-settings) and set the
+provider device to null to inherit the environment. Detection alone cannot
 verify inference. Test a short prepared segment and inspect its text.
 
 Each Gemini user should create a personal [AI Studio key](https://aistudio.google.com/apikey).

@@ -8,6 +8,7 @@ from unittest.mock import MagicMock, Mock, patch
 from app.providers import create_provider, local
 from app.providers.base import TranscriptionError
 from app.providers.device import select_device
+from app.providers.inference import DEFAULTS
 
 
 class LocalLifecycleTests(unittest.TestCase):
@@ -18,6 +19,7 @@ class LocalLifecycleTests(unittest.TestCase):
         fake_soundfile = SimpleNamespace(read=Mock(return_value=(samples, 16000)))
         self.enterContext(patch.dict("sys.modules", {"soundfile": fake_soundfile, "torch": Mock()}))
         self.enterContext(patch.object(local, "_active_model", None))
+        self.enterContext(patch.object(local, "read_settings", side_effect=DEFAULTS.__getitem__))
         self.enterContext(patch.object(local, "select_device", return_value="cpu"))
         self.enterContext(patch.object(local, "empty_device_cache"))
         self.load = self.enterContext(

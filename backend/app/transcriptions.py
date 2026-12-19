@@ -92,6 +92,8 @@ def provider_failure(provider: ProviderName, error: TranscriptionError) -> HTTPE
             return HTTPException(422, "Gemini rejected this audio request. Check the model's input limits or try a shorter segment.")
         case "upstream_error", _:
             return HTTPException(502, "Gemini could not complete the request. Check connectivity and service availability, then retry.")
+        case "device_unavailable", _:
+            return HTTPException(503, "Local device unavailable. Check provider settings and STT_DEVICE or choose CPU.")
         case "dependencies_unavailable", _:
             return HTTPException(503, "Local transcription dependencies are unavailable. Follow the local ASR installation in README.md.")
         case "model_unavailable", _:

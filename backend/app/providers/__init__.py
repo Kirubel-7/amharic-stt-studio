@@ -44,15 +44,15 @@ class _Registration:
 
 _LOCAL = ProviderCapabilities(
     download="implemented", preload="implemented", unload="implemented",
-    device_selection="implemented", advanced_inference="planned",
+    device_selection="implemented", advanced_inference="implemented",
 )
 _PROVIDERS: dict[ProviderName, _Registration] = {
     "gemini": _Registration(
         GeminiProvider, "Gemini", "cloud",
         ProviderCapabilities(api_key_configuration="implemented", connection_test="implemented"),
     ),
-    "hohe": _Registration(HoheProvider, "Hohe", "local", _LOCAL),
-    "saarai": _Registration(SaarAIProvider, "SaarAI", "local", _LOCAL),
+    HoheProvider.PROVIDER_ID: _Registration(HoheProvider, "Hohe", "local", _LOCAL),
+    SaarAIProvider.PROVIDER_ID: _Registration(SaarAIProvider, "SaarAI", "local", _LOCAL),
 }
 
 

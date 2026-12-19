@@ -3,6 +3,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from .base import TranscriptionResult
+from .inference import InferenceSettings
 from .local import LocalCTCProvider
 
 
@@ -26,6 +27,7 @@ def clean_hohe_transcript(text: str) -> str:
 
 
 class HoheProvider(LocalCTCProvider):
+    PROVIDER_ID = "hohe"
     MODEL_ID = "snapwre/hohe-asr-amharic"
     MODEL_REVISION = "217712df448adc0956b2d1b3f13bc30466c8733b"
     DECODER_FILES = ("lm/am-5gram.bin",)
@@ -34,17 +36,21 @@ class HoheProvider(LocalCTCProvider):
         result = super().transcribe(audio_path)
         return replace(result, text=clean_hohe_transcript(result.text))
 
-    def _load_decoder(self, snapshot: Path):
-        from pyctcdecode import build_ctcdecoder
+    def _load_processor(self, snapshot: Path):
         from transformers import AutoProcessor
 
-        processor = AutoProcessor.from_pretrained(snapshot)
+        return AutoProcessor.from_pretrained(snapshot)
+
+    def _beam_decoder(self, snapshot: Path, processor, settings: InferenceSettings):
+        from pyctcdecode import build_ctcdecoder
+
         vocab = processor.tokenizer.get_vocab()
         labels = sorted(vocab, key=vocab.__getitem__)
-        decoder = build_ctcdecoder(
+        if not settings.language_model:
+            return build_ctcdecoder(labels=labels)
+        return build_ctcdecoder(
             labels=labels,
             kenlm_model_path=str(snapshot / self.DECODER_FILES[0]),
-            alpha=0.3,
-            beta=0.5,
+            alpha=settings.alpha,
+            beta=settings.beta,
         )
-        return processor, decoder

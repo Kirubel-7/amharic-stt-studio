@@ -119,7 +119,7 @@ Example array entry
 Each capability is `implemented` (available today), `planned` (intended
 for future support) or `unsupported` (outside the provider's current plan).
 Hohe and SaarAI implement download, preload, unload and device selection.
-Advanced inference controls remain planned. Gemini implements credential
+Both local providers also implement advanced inference settings. Gemini implements credential
 configuration and a metadata connection test. Discovery remains static.
 
 ## Configure Gemini
@@ -187,10 +187,10 @@ All routes require loopback access. Replace `hohe` with `saarai` for SaarAI.
 | `POST /providers/hohe/unload` | Release Hohe if active. Leaves other providers and cached files alone. |
 
 Preload accepts an optional JSON body such as `{"device":"cpu"}`.
-Omit the device to respect `STT_DEVICE` (default `auto`). Explicit `auto`
+Omit the device to use the saved preference, then `STT_DEVICE`, then `auto`. Explicit `auto`
 chooses CUDA, MPS, then CPU. Explicit `cuda`, `mps` or `cpu` never falls back.
-The override applies only to this preload. Subsequent transcription still
-uses the environment and may switch devices.
+A successful preload with an explicit device saves that preference for
+subsequent preloads and transcriptions. Failed loads leave preferences unchanged.
 
 Every accepted POST returns 202 with an operation. For example,
 
@@ -231,6 +231,60 @@ return 409. Local transcription returns 429 while a lifecycle operation holds
 the slot. Cloud providers return 400, unknown IDs 404, invalid device names
 422 and disallowed origins 403. Unavailable hardware fails the accepted
 operation asynchronously. Worker startup failure returns 503.
+
+## Local inference settings
+
+Use `hohe` or `saarai` as the provider ID. These loopback-only routes
+apply across projects. All three return 200 with the same response shape.
+
+| Method and path | Behavior |
+| --- | --- |
+| `GET /providers/{provider_id}/settings` | Read current settings, defaults, effective device preference and constraints. |
+| `PUT /providers/{provider_id}/settings` | Replace preferences. Omitted fields take provider defaults. |
+| `POST /providers/{provider_id}/settings/reset` | Remove the saved row and restore defaults, including device inheritance. |
+
+Example PUT body for Hohe
+
+```json
+{
+  "device": "cpu",
+  "chunk_seconds": 10,
+  "batch_size": 1,
+  "strategy": "beam",
+  "language_model": true,
+  "beam_width": 80,
+  "alpha": 0.3,
+  "beta": 0.5
+}
+```
+
+| Field | Valid values | Default |
+| --- | --- | --- |
+| `device` | `null` inherits the environment. Explicit `auto`, `cpu`, `cuda`, `mps` override it. | `null` |
+| `chunk_seconds` | Integer 5–30, non-overlapping windows | 20 |
+| `batch_size` | Integer 1 only | 1 |
+| `strategy` | `beam` or `greedy` | `beam` |
+| `language_model` | Boolean. Must be false for greedy. | true |
+| `beam_width` | Integer 2–200 for beam search | 100 |
+| `alpha` | Language-model score weight, 0–2 | Hohe 0.3, SaarAI 0.5 |
+| `beta` | Word insertion bonus, −2 to 3 | Hohe 0.5, SaarAI 1.5 |
+
+Use `{"strategy":"greedy","language_model":false}` for greedy CTC, or
+`{"language_model":false}` for beam search without KenLM. Omit inactive
+parameters or pass null. Active beam and language-model parameters set to
+null resolve to provider defaults. Unknown fields, incompatible combinations
+and invalid ranges return 422. The request limit is 4096 bytes.
+
+Responses contain `provider_id`, `current`, `defaults`, `effective_device` and
+`constraints`. The latter includes JSON Schema properties under `parameters`,
+plus `beam_only` and `requires_language_model` field lists. The effective
+device is the resolved preference before hardware detection, or null for
+an invalid environment value. Use `/status` for the actual loaded device.
+Saving settings does not load, download or evict a model. Hardware checks
+run on the next preload or transcription.
+
+Writes return 409 during local lifecycle work or transcription. Storage
+errors return 503. Gemini settings return 400 and unknown IDs return 404.
 
 ## Transcribe one segment through the API
 

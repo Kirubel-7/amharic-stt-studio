@@ -116,8 +116,8 @@ transcription at a time. Gemini has two independent request slots. The API
 returns 429 when the relevant slots are occupied or Gemini reports quota
 exhaustion. Invalid ranges return 422 and unprepared media returns 409.
 
-Hohe and SaarAI keep the established non-overlapping 20-second inference
-chunks inside each requested segment. Each provider reads that segment into
+Hohe and SaarAI default to non-overlapping 20-second inference chunks
+inside each requested segment. Each provider reads that segment into
 RAM as float32 audio before decoding, requiring about 64 KB per second for
 the waveform alone. For long recordings, use smaller user-defined ranges
 when runtime, memory or retries matter. Very short clips may have too few
@@ -193,9 +193,30 @@ memory can remain. No operation deletes model files.
 
 ### Inference and caching
 
-Both local providers use CTC beam search with width 100. SaarAI loads the saved
-four-gram decoder and UTF-8 unigrams. Hohe builds a five-gram KenLM decoder
+The existing SQLite database has a separate `inference_settings` table
+keyed by provider ID. Missing rows use the immutable defaults from
+`providers/inference.py`. The settings API shares the local admission slot
+for writes. Reads stay available. Each preload or transcription takes one
+validated snapshot under the local lock. Changes apply at the next use.
+An explicit device on a successful API preload also updates that provider's
+saved preference. Reset deletes the row without touching projects or files.
+
+The saved device takes precedence over `STT_DEVICE`, then automatic selection.
+An explicit `auto` skips the environment. Device changes reload weights only
+if the resolved hardware changes. Chunk duration and beam width apply in the
+loop, one chunk at a time. Alpha and beta changes call the existing decoder's
+`reset_params`. Switching strategy or toggling KenLM replaces the decoder
+while retaining the processor and acoustic model. Greedy decoding takes the
+highest-scoring token per frame and uses the pinned CTC tokenizer to collapse
+repetitions and blanks. It has no beam width or language-model weights.
+
+Both providers default to CTC beam search with width 100. SaarAI loads its
+saved four-gram decoder and UTF-8 unigrams with alpha 0.5 and beta 1.5 from
+the pinned `language_model/attrs.json`. Hohe builds a five-gram KenLM decoder
 with alpha 0.3 and beta 0.5 and removes control markers from text.
+Without KenLM, SaarAI uses its saved alphabet and Hohe uses the ordered
+tokenizer vocabulary. The pinned download manifest and dependency requirements
+remain the same in all modes. No settings change model weights or revisions.
 
 - SaarAI/Amharic-ASR-v3 at 38d52c07a96e101b049c592b92c46876739c338c
 - snapwre/hohe-asr-amharic at 217712df448adc0956b2d1b3f13bc30466c8733b
@@ -203,9 +224,8 @@ with alpha 0.3 and beta 0.5 and removes control markers from text.
 The first run downloads missing files for the pinned model revisions into
 the Hugging Face cache.
 After both models are cached, set `$env:HF_HUB_OFFLINE = "1"` before running
-the commands again to verify offline operation. Local providers choose CUDA,
-then MPS, then CPU based on availability. Set `STT_DEVICE` to `cpu`, `cuda`,
-or `mps` to request a specific device. One local model and decoder stay
+the commands again to verify offline operation. Automatic selection chooses CUDA,
+then MPS, then CPU based on availability. One local model and its resources stay
 loaded per process until the next provider or device switch. Run repeated
 calls in one Python process to exercise reuse. Enable Python INFO logging
 to see the device, whether the model was reused, model load time, inference
