@@ -203,8 +203,8 @@ saved preference. Reset deletes the row without touching projects or files.
 
 The saved device takes precedence over `STT_DEVICE`, then automatic selection.
 An explicit `auto` skips the environment. Device changes reload weights only
-if the resolved hardware changes. Chunk duration and beam width apply in the
-loop, one chunk at a time. Alpha and beta changes call the existing decoder's
+if the resolved hardware changes. Chunk duration, batch size and beam width
+apply in the loop. Alpha and beta changes call the existing decoder's
 `reset_params`. Switching strategy or toggling KenLM replaces the decoder
 while retaining the processor and acoustic model. Greedy decoding takes the
 highest-scoring token per frame and uses the pinned CTC tokenizer to collapse
@@ -217,6 +217,35 @@ with alpha 0.3 and beta 0.5 and removes control markers from text.
 Without KenLM, SaarAI uses its saved alphabet and Hohe uses the ordered
 tokenizer vocabulary. The pinned download manifest and dependency requirements
 remain the same in all modes. No settings change model weights or revisions.
+
+### Batched acoustic inference
+
+The default batch size of 1 keeps the original single-waveform processor
+call and decodes the full row of logits. Sizes 2 and 4 group consecutive
+chunks within one segment. Each group makes one forward pass, including
+the last group if it contains fewer chunks. Decoding runs separately in
+input order with the same frozen settings. Hohe cleans the assembled text.
+The admission slot and inference lock cover the entire request as before.
+
+Both pinned models use Wav2Vec2-BERT CTC with a SeamlessM4T feature
+extractor. The processor pads the batch on the right and returns stacked
+features shaped `[batch, feature_frames, 160]` plus a feature attention
+mask. The model receives that mask. Each row's mask sum passes through
+Transformers' `_get_feat_extract_output_lengths`, the same conversion the
+CTC head uses for loss lengths. Both current adapters have one convolution
+with kernel 3, padding 1 and stride 2. For example, 25 valid stacked frames
+yield 13 valid logit frames. Slice the time axis before greedy argmax or
+beam decoding. Logit vocabulary sizes are 416 for Hohe and 411 for SaarAI.
+Recheck this helper and the mask convention when upgrading Transformers.
+
+Only the current batch's features and logits are needed. The complete input
+waveform still resides in host memory. Larger groups may improve device
+utilization, but padding costs work and peak memory rises with batch size
+and chunk duration. Short segments may see no gain. Numerical differences
+can change token choices. There is no cross-request batching or automatic
+tuning. Allocation failures follow the existing eviction and cleanup path.
+
+### Pinned revisions and cache reuse
 
 - SaarAI/Amharic-ASR-v3 at 38d52c07a96e101b049c592b92c46876739c338c
 - snapwre/hohe-asr-amharic at 217712df448adc0956b2d1b3f13bc30466c8733b

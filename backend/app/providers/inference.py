@@ -1,7 +1,7 @@
 """Immutable local inference preferences, independent of project contents."""
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from .device import DeviceRequest
 
@@ -11,12 +11,19 @@ class InferenceSettings(BaseModel):
 
     device: DeviceRequest | None = None
     chunk_seconds: int = Field(default=20, ge=5, le=30)
-    batch_size: int = Field(default=1, ge=1, le=1)
+    batch_size: Literal[1, 2, 4] = 1
     strategy: Literal["greedy", "beam"] = "beam"
     language_model: bool = True
     beam_width: int | None = Field(default=None, ge=2, le=200)
     alpha: float | None = Field(default=None, ge=0, le=2)
     beta: float | None = Field(default=None, ge=-2, le=3)
+
+    @field_validator("batch_size", mode="before")
+    @classmethod
+    def integer_batch_size(cls, value):
+        if type(value) is not int:
+            raise ValueError("batch_size must be an integer")
+        return value
 
     @model_validator(mode="after")
     def compatible(self):

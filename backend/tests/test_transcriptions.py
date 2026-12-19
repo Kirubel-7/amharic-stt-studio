@@ -118,6 +118,7 @@ class TranscriptionEndpointTests(unittest.TestCase):
             (TranscriptionError("private", code="upstream_error", upstream_status=429), 429, "quota"),
             (TranscriptionError("private", code="upstream_error", upstream_status=403), 503, "API key"),
             (TranscriptionError("private", code="model_unavailable"), 503, "could not load"),
+            (TranscriptionError("private", code="out_of_memory"), 503, "batch_size or chunk_seconds"),
             (RuntimeError("private-token"), 502, "inference failed"),
         ):
             def fail(clip):

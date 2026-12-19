@@ -12,6 +12,20 @@ from .inference import InferenceSettings, read_settings
 
 
 logger = logging.getLogger(__name__)
+MEMORY_ERROR = "Insufficient memory for local inference. Reduce batch_size or chunk_seconds and retry."
+
+
+def _allocation_failed(exc: Exception) -> bool:
+    # PyTorch also reports allocator failures as RuntimeError on CPU and MPS.
+    if isinstance(exc, MemoryError) or type(exc).__name__ == "OutOfMemoryError":
+        return True
+    message = str(exc).lower()
+    return any(marker in message for marker in (
+        "out of memory", "can't allocate memory", "cannot allocate memory",
+        "failed to allocate", "not enough memory", "bad_alloc", "unable to allocate",
+    ))
+
+
 _local_lock = Lock()
 _acoustic_files = (
     "config.json",
@@ -160,6 +174,8 @@ class LocalCTCProvider(TranscriptionProvider):
 
         try:
             audio, sample_rate = soundfile.read(audio_path, dtype="float32")
+        except MemoryError:
+            raise TranscriptionError("Insufficient memory. Select a shorter audio segment.", code="audio_memory") from None
         except (OSError, RuntimeError) as exc:
             raise TranscriptionError(f"Cannot read audio: {audio_path}") from exc
         if audio.ndim != 1 or sample_rate != 16000 or not len(audio):
@@ -185,6 +201,7 @@ class LocalCTCProvider(TranscriptionProvider):
             text = self._decode(audio, sample_rate, _active_model)
             inference_seconds = time.perf_counter() - start
         except Exception as exc:
+            memory_failure = _allocation_failed(exc)
             error = f"{self.MODEL_ID} {stage} failed on {device}: {exc}"
         else:
             logger.info(
@@ -207,6 +224,8 @@ class LocalCTCProvider(TranscriptionProvider):
                 empty_device_cache(device)
         except Exception:
             logger.warning("Local ASR device cleanup failed", exc_info=True)
+        if memory_failure:
+            raise TranscriptionError(MEMORY_ERROR, code="out_of_memory")
         if device == "mps":
             error += ". Retry the full request with STT_DEVICE=cpu"
         raise TranscriptionError(error, code="model_unavailable" if stage == "loading" else "inference_failed")
@@ -232,26 +251,50 @@ class LocalCTCProvider(TranscriptionProvider):
         return _LoadedModel(self.MODEL_ID, self.MODEL_REVISION, device, processor, decoder, model, snapshot)
 
     def _decode(self, audio: Any, sample_rate: int, active: _LoadedModel) -> str:
-        import torch
-
         settings = active.settings
         assert settings is not None
         chunk_size = settings.chunk_seconds * sample_rate
+        batch_samples = chunk_size * settings.batch_size
         transcripts = []
-        for offset in range(0, len(audio), chunk_size):
-            chunk = audio[offset:offset + chunk_size]
-            inputs = active.processor(chunk, sampling_rate=sample_rate, return_tensors="pt").to(active.device)
-            with torch.inference_mode():
-                logits = active.acoustic_model(**inputs).logits
-            if settings.strategy == "greedy":
-                ids = logits[0].argmax(dim=-1).cpu().tolist()
-                transcripts.append(active.processor.tokenizer.decode(ids, group_tokens=True))
-            else:
-                transcripts.append(
-                    active.decoder.decode(logits[0].float().cpu().numpy(), beam_width=settings.beam_width)
-                )
+        for start in range(0, len(audio), batch_samples):
+            end = min(start + batch_samples, len(audio))
+            chunks = [audio[i:i + chunk_size] for i in range(start, end, chunk_size)]
+            transcripts.extend(self._decode_batch(chunks, sample_rate, active, settings))
         synchronize(active.device)
         return " ".join(transcripts).strip()
+
+    @staticmethod
+    def _decode_batch(chunks: list, sample_rate: int, active: _LoadedModel, settings: InferenceSettings) -> list[str]:
+        """Keep device tensors scoped to a single forward pass and its decodes."""
+        import torch
+
+        lengths = None
+        if settings.batch_size == 1:
+            inputs = active.processor(chunks[0], sampling_rate=sample_rate, return_tensors="pt")
+        else:
+            inputs = active.processor(
+                chunks, sampling_rate=sample_rate, padding=True, return_attention_mask=True, return_tensors="pt",
+            )
+            # SeamlessM4T masks count stacked feature frames. Both Wav2Vec2-BERT
+            # CTC heads further subsample them through the configured adapter.
+            features = inputs["attention_mask"].sum(-1)
+            lengths = active.acoustic_model._get_feat_extract_output_lengths(features).tolist()
+            if len(lengths) != len(chunks) or min(lengths) < 1:
+                raise ValueError("Audio chunk too short for CTC decoding")
+
+        with torch.inference_mode():
+            logits = active.acoustic_model(**inputs.to(active.device)).logits
+        if lengths is not None and (logits.shape[0] != len(chunks) or max(lengths) > logits.shape[1]):
+            raise ValueError("Inconsistent CTC output lengths")
+        transcripts = []
+        for index in range(len(chunks)):
+            frames = logits[index] if lengths is None else logits[index, :lengths[index]]
+            if settings.strategy == "greedy":
+                ids = frames.argmax(dim=-1).cpu().tolist()
+                transcripts.append(active.processor.tokenizer.decode(ids, group_tokens=True))
+            else:
+                transcripts.append(active.decoder.decode(frames.float().cpu().numpy(), beam_width=settings.beam_width))
+        return transcripts
 
     @abstractmethod
     def _load_processor(self, snapshot: Path):

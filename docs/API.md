@@ -262,7 +262,7 @@ Example PUT body for Hohe
 | --- | --- | --- |
 | `device` | `null` inherits the environment. Explicit `auto`, `cpu`, `cuda`, `mps` override it. | `null` |
 | `chunk_seconds` | Integer 5–30, non-overlapping windows | 20 |
-| `batch_size` | Integer 1 only | 1 |
+| `batch_size` | Integer 1, 2 or 4 consecutive chunks per acoustic forward pass | 1 |
 | `strategy` | `beam` or `greedy` | `beam` |
 | `language_model` | Boolean. Must be false for greedy. | true |
 | `beam_width` | Integer 2–200 for beam search | 100 |
@@ -285,6 +285,18 @@ run on the next preload or transcription.
 
 Writes return 409 during local lifecycle work or transcription. Storage
 errors return 503. Gemini settings return 400 and unknown IDs return 404.
+
+For example, send `{"batch_size":2}` to `PUT /providers/hohe/settings` to
+use pairs of chunks with all other defaults. To retain custom choices, edit
+the `current` object from GET and send that whole object as the PUT body.
+The allowed values are in `constraints.parameters.batch_size.enum`.
+Changes apply on the next transcription without reloading a compatible model.
+
+Batching only groups chunks from the same segment. Larger batches may
+improve throughput on some devices but use more memory. A partial final
+batch runs at its actual size. Local inference allocation failures return
+503. Reduce `batch_size` or `chunk_seconds` and retry. Studio never reduces
+the setting automatically or retries a failed batch.
 
 ## Transcribe one segment through the API
 

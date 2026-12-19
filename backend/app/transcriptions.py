@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field, StringConstraints, model_validator
 from .lifecycle import local_slots as _local_slots, router as lifecycle_router
 from .media import executable, local_only, media_folder, metadata, run_tool, staging_folder
 from .providers import ProviderMetadata, ProviderName, TranscriptionError, create_provider, list_providers
+from .providers.local import MEMORY_ERROR
 
 
 router = APIRouter(dependencies=[Depends(local_only)])
@@ -92,6 +93,10 @@ def provider_failure(provider: ProviderName, error: TranscriptionError) -> HTTPE
             return HTTPException(422, "Gemini rejected this audio request. Check the model's input limits or try a shorter segment.")
         case "upstream_error", _:
             return HTTPException(502, "Gemini could not complete the request. Check connectivity and service availability, then retry.")
+        case "out_of_memory", _:
+            return HTTPException(503, MEMORY_ERROR)
+        case "audio_memory", _:
+            return HTTPException(503, "Insufficient memory. Select a shorter audio segment.")
         case "device_unavailable", _:
             return HTTPException(503, "Local device unavailable. Check provider settings and STT_DEVICE or choose CPU.")
         case "dependencies_unavailable", _:

@@ -110,6 +110,30 @@ class LocalLifecycleTests(unittest.TestCase):
         create_provider("hohe").transcribe(self.audio)
         self.assertEqual(self.load.call_count, 2)
 
+    def test_allocation_failure_evicts_without_retry_or_batch_fallback(self):
+        settings = DEFAULTS["hohe"].model_copy(update={"batch_size": 4})
+        for device, failure in (
+            ("cpu", MemoryError()),
+            ("cpu", RuntimeError("DefaultCPUAllocator: can't allocate memory")),
+            ("cuda", RuntimeError("CUDA out of memory")),
+            ("mps", RuntimeError("MPS backend out of memory")),
+        ):
+            with (
+                self.subTest(device=device),
+                patch.object(local, "read_settings", return_value=settings),
+                patch.object(local, "select_device", return_value=device),
+                patch.object(local, "empty_device_cache") as cleanup,
+            ):
+                self.decode.reset_mock()
+                self.decode.side_effect = failure
+                with self.assertRaisesRegex(TranscriptionError, "batch_size or chunk_seconds") as caught:
+                    create_provider("hohe").transcribe(self.audio)
+                self.assertEqual(caught.exception.code, "out_of_memory")
+                self.decode.assert_called_once()
+                self.assertEqual(self.decode.call_args.args[-1].settings.batch_size, 4)
+                self.assertIsNone(local._active_model)
+                cleanup.assert_called_once_with(device)
+
     def test_mps_failure_tells_caller_to_retry_on_cpu(self):
         with patch.object(local, "select_device", return_value="mps"):
             self.decode.side_effect = NotImplementedError("operator unavailable")

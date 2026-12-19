@@ -88,11 +88,37 @@ class ModelApiTests(unittest.TestCase):
         self.assertEqual(self.client.get(endpoint).json(), defaults)
         self.hub.hf_hub_download.assert_not_called()
 
+    def test_batch_size_constraints_and_reuse_on_next_transcription(self):
+        endpoint = "/providers/saarai/settings"
+        constraints = self.client.get(endpoint).json()["constraints"]["parameters"]["batch_size"]
+        self.assertEqual(constraints["enum"], [1, 2, 4])
+        self.assertEqual(constraints["default"], 1)
+        self.run_action("preload", "saarai")
+        active = local._active_model
+        decoder = active.decoder
+        samples = MagicMock(ndim=1)
+        samples.__len__.return_value = 16000
+        with (
+            patch.dict("sys.modules", {"soundfile": Mock(read=Mock(return_value=(samples, 16000)))}),
+            patch.object(SaarAIProvider, "_decode_batch", return_value=["ok"]) as decode,
+        ):
+            for size in (2, 4, 1):
+                response = self.client.put(endpoint, json={"batch_size": size})
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(self.client.get(endpoint).json()["current"]["batch_size"], size)
+                SaarAIProvider().transcribe(Path("unused.wav"))
+                self.assertEqual(decode.call_args.args[-1].batch_size, size)
+                self.assertIs(local._active_model, active)
+                self.assertIs(active.decoder, decoder)
+        decoder.reset_params.assert_not_called()
+        self.transformers.AutoModelForCTC.from_pretrained.assert_called_once()
+
     def test_invalid_and_conflicting_settings(self):
         endpoint = "/providers/hohe/settings"
         for invalid in [
             {"device": "gpu"}, {"chunk_seconds": 4}, {"chunk_seconds": 31}, {"chunk_seconds": "20"},
-            {"batch_size": 2}, {"batch_size": True}, {"beam_width": 1}, {"beam_width": 201},
+            {"batch_size": 3}, {"batch_size": True}, {"batch_size": 2.0}, {"batch_size": "2"},
+            {"beam_width": 1}, {"beam_width": 201},
             {"alpha": -0.1}, {"alpha": 2.1}, {"beta": -3}, {"beta": 4}, {"unknown": 0},
             {"strategy": "greedy"}, {"strategy": "greedy", "language_model": False, "beam_width": 12},
             {"language_model": False, "alpha": 0.2}, {"language_model": False, "beta": 1},
