@@ -45,7 +45,8 @@ links. Only import media you have permission to download. The importer uses
 a single combined audio/video stream when offered. Playlist, livestream, and
 sign-in workflows are outside this phase. [yt-dlp documentation](https://github.com/yt-dlp/yt-dlp#usage-and-options)
 
-Imports are limited to 1 GiB and four hours. Successful imports and outputs
+Local uploads allow up to 5 GiB and YouTube imports up to 1 GiB.
+Both have a four-hour limit. Successful imports and outputs
 remain in the ignored `data/media/` directory under generated IDs, even
 after the browser draft ends. Failed work is cleaned up, and the backend
 checks for abandoned staging folders at startup. Keep completed media you

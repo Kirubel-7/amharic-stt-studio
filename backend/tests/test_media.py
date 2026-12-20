@@ -1,13 +1,17 @@
+import errno
 import io
 import shutil
 import subprocess
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
 import tempfile
 import unittest
 import wave
 from base64 import b64decode
 from pathlib import Path
 from unittest.mock import patch
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import anyio
 from fastapi import HTTPException, Request
@@ -15,6 +19,14 @@ from fastapi.testclient import TestClient
 
 from app import media
 from app.main import app
+
+
+def wait_for_file(root, name):
+    deadline = time.monotonic() + 5
+    while not list((root / ".staging").glob(f"*/{name}")):
+        if time.monotonic() > deadline:
+            raise AssertionError(f"Timed out waiting for {name}")
+        time.sleep(0.02)
 
 
 class MediaApiTests(unittest.TestCase):
@@ -31,6 +43,53 @@ class MediaApiTests(unittest.TestCase):
             "/media/upload", params={"filename": name}, content=contents,
             headers={"Content-Type": "application/octet-stream"},
         )
+
+    def test_progress_reports_complete_samples_and_clears_after_import(self):
+        token = UUID(int=1)
+        url = f"/media/progress/{token}"
+        log = Path(self.storage) / "download.log"
+        with media.track_import(token):
+            media.set_stage(token, "downloading", log)
+            log.write_bytes(b"stats 100 NA NA NA\n")
+            self.assertEqual(self.client.get(url).json(), {"stage": "downloading", "downloaded": 100})
+            log.write_bytes(b"stats 200 500 100 3\nstats 300")
+            self.assertEqual(self.client.get(url).json(), {
+                "stage": "downloading", "downloaded": 200, "total": 500, "speed": 100, "eta": 3,
+            })
+            for stage in ("inspecting", "converting"):
+                media.set_stage(token, stage)
+                self.assertEqual(self.client.get(url).json(), {"stage": stage})
+        self.assertEqual(self.client.get(url).json(), {"stage": None})
+
+    def test_cancel_before_upload_blocks_late_request(self):
+        token = uuid4()
+        self.client.post(f"/media/progress/{token}/cancel").raise_for_status()
+        result = self.client.post(f"/media/upload?filename=test.wav&token={token}", content=b"late",
+                                  headers={"Content-Type": "application/octet-stream"})
+        self.assertEqual(result.status_code, 409)
+        self.assertEqual(list((self.root / ".staging").iterdir()), [])
+
+    def test_cancel_running_downloader_removes_partial_file(self):
+        token = uuid4()
+        script = (
+            "import pathlib,sys,time; "
+            "pathlib.Path(sys.argv[sys.argv.index('-o')+1]+'.part').write_bytes(b'partial'); "
+            "time.sleep(10)"
+        )
+        with (
+            patch.object(media, "downloader", return_value=[sys.executable, "-c", script]),
+            patch.object(media, "executable", return_value="ffprobe"),
+            ThreadPoolExecutor(1) as pool,
+        ):
+            result = pool.submit(self.client.post, f"/media/youtube?token={token}",
+                                 json={"url": "https://youtu.be/abcdefghijk"})
+            wait_for_file(self.root, "source.part")
+            process = media._processes[token]
+            self.client.post(f"/media/progress/{token}/cancel").raise_for_status()
+            self.assertEqual(result.result(timeout=4).status_code, 409)
+            self.assertIsNotNone(process.poll())
+        self.assertEqual(self.client.get(f"/media/progress/{token}").json(), {"stage": "cancelled"})
+        self.assertEqual(list((self.root / ".staging").iterdir()), [])
 
     def test_blocks_cross_site_and_non_loopback_host(self):
         for headers in [{"Origin": "https://example.test"}, {"Host": "example.test"}]:
@@ -85,6 +144,68 @@ class MediaApiTests(unittest.TestCase):
             self.assertEqual(self.upload(b"abc").status_code, 413)
         self.assertEqual(self.client.get("/media/..%2FREADME.md/playback").status_code, 404)
 
+    def test_local_size_boundary(self):
+        media.check_size(5 * 1024**3)
+        with self.assertRaises(HTTPException) as error:
+            media.check_size(5 * 1024**3 + 1)
+        self.assertEqual(error.exception.status_code, 413)
+        self.assertIn("5 GiB", error.exception.detail)
+
+    def test_disk_space_failures_clean_staging(self):
+        with patch.object(media.shutil, "disk_usage") as usage:
+            usage.return_value.free = 1
+            response = self.upload(b"abc")
+        self.assertEqual(response.status_code, 507)
+        self.assertIn("disk space", response.json()["detail"])
+        with (
+            patch.object(media, "WRITE_CHUNK_BYTES", 2),
+            patch.object(anyio.AsyncFile, "write", side_effect=[2, OSError(errno.ENOSPC, "full")]) as write,
+        ):
+            response = self.upload(b"abc")
+        self.assertEqual([call.args[0] for call in write.call_args_list], [b"ab", b"c"])
+        self.assertEqual(response.status_code, 507)
+        self.assertIn("disk space", response.json()["detail"])
+        self.assertEqual(list((self.root / ".staging").iterdir()), [])
+
+    def test_streamed_limit_and_truncated_body_clean_staging(self):
+        for length, status in [(None, 413), (6, 408)]:
+            headers = [(b"content-type", b"application/octet-stream")]
+            if length:
+                headers.append((b"content-length", str(length).encode()))
+            messages = iter([
+                {"type": "http.request", "body": b"ab", "more_body": True},
+                {"type": "http.request", "body": b"cd"},
+            ])
+
+            async def receive():
+                return next(messages)
+
+            request = Request({"type": "http", "headers": headers}, receive)
+            with patch.object(media, "MAX_BYTES", length or 3), self.assertRaises(HTTPException) as error:
+                anyio.run(media.upload, request, "test.wav")
+            self.assertEqual(error.exception.status_code, status)
+            self.assertEqual(list((self.root / ".staging").iterdir()), [])
+
+    def test_cancel_stalled_upload_cleans_partial_file(self):
+        token = uuid4()
+        first = True
+
+        async def receive():
+            nonlocal first
+            if first:
+                first = False
+                return {"type": "http.request", "body": b"partial", "more_body": True}
+            await media.cancel_import(token)
+            await anyio.sleep_forever()
+
+        request = Request({
+            "type": "http", "headers": [(b"content-type", b"application/octet-stream")],
+        }, receive)
+        with self.assertRaises(HTTPException) as error:
+            anyio.run(media.upload, request, "partial.wav", token)
+        self.assertEqual(error.exception.status_code, 409)
+        self.assertEqual(list((self.root / ".staging").iterdir()), [])
+
     def test_interrupted_upload_cleans_partial_file(self):
         messages = iter([
             {"type": "http.request", "body": b"partial data", "more_body": True},
@@ -123,6 +244,20 @@ class MediaIntegrationTests(unittest.TestCase):
             "/media/upload", params={"filename": filename or path.name}, content=path.read_bytes(),
             headers={"Content-Type": "application/octet-stream"},
         )
+
+    def test_cancel_ffmpeg_preserves_source_and_allows_retry(self):
+        source = self.generate("source.wav", "-f", "lavfi", "-i", "sine=d=10")
+        url = "/media/" + self.upload(source).json()["id"]
+        token = uuid4()
+        with patch.object(media, "_input_options", ["-re", *media._input_options]), ThreadPoolExecutor(1) as pool:
+            result = pool.submit(self.client.post, f"{url}/convert/speech?token={token}")
+            wait_for_file(media.MEDIA_ROOT, "audio-speech.wav")
+            self.client.post(f"/media/progress/{token}/cancel").raise_for_status()
+            self.assertEqual(result.result(timeout=4).status_code, 409)
+        self.assertEqual(list((media.MEDIA_ROOT / ".staging").iterdir()), [])
+        self.assertEqual(self.client.get(f"{url}/playback").content, source.read_bytes())
+        self.assertEqual(self.client.get(f"{url}/download/speech").status_code, 404)
+        self.assertEqual(self.client.post(f"{url}/convert/speech?token={uuid4()}").status_code, 200)
 
     def test_audio_upload_round_trip_and_all_standalone_formats(self):
         source = self.generate("source.wav", "-f", "lavfi", "-i", "sine=d=1:r=44100", "-ac", "2")

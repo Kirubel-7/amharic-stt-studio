@@ -1,3 +1,4 @@
+import errno
 import json
 import logging
 import math
@@ -10,11 +11,12 @@ import wave
 from array import array
 from base64 import b64encode
 from contextlib import contextmanager
+from contextvars import ContextVar
 from importlib.util import find_spec
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import BoundedSemaphore, Lock
-from typing import Annotated, Literal
+from typing import BinaryIO, Annotated, Literal
 from urllib.parse import parse_qs, urlsplit
 from uuid import UUID, uuid4
 
@@ -27,10 +29,12 @@ from starlette.requests import ClientDisconnect
 
 MEDIA_ROOT = Path(__file__).resolve().parents[2] / "data" / "media"
 logger = logging.getLogger(__name__)
-MAX_BYTES = 1024**3
+MAX_BYTES = 5 * 1024**3
+YOUTUBE_MAX_BYTES = 1024**3
+WRITE_CHUNK_BYTES = 1024**2
+DISK_FULL = "Insufficient disk space for media. Free space on the drive containing data/media and retry."
 MAX_DURATION = 4 * 60 * 60
 _operations = BoundedSemaphore(2)
-_publish_lock = Lock()
 _waveform_lock = Lock()
 _loopback = {"127.0.0.1", "localhost", "::1"}
 _input_options = [
@@ -102,6 +106,92 @@ def local_only(request: Request) -> None:
 router = APIRouter(prefix="/media", dependencies=[Depends(local_only)])
 
 
+# Only active requests are tracked. The POST remains authoritative for completion and errors.
+_imports: dict[UUID, tuple[str, Path | None]] = {}
+_import_lock = Lock()
+# AnyIO copies the request context into the inspection worker.
+_current_token = ContextVar[UUID | None]("media_token", default=None)
+_uploads: dict[UUID, anyio.CancelScope] = {}
+_processes: dict[UUID, subprocess.Popen] = {}
+_cancelled: dict[UUID, float] = {}
+
+
+def check_cancelled():
+    if _current_token.get() in _cancelled:
+        raise HTTPException(409, "Media operation cancelled.")
+
+
+@router.post("/progress/{token}/cancel")
+async def cancel_import(token: UUID) -> dict:
+    with _import_lock:
+        # Cancellation can reach the server before the upload or conversion POST.
+        now = time.monotonic()
+        for old, timestamp in list(_cancelled.items()):
+            if old not in _imports and now - timestamp > 120:
+                del _cancelled[old]
+        _cancelled[token] = now
+        if token in _uploads:
+            _uploads[token].cancel()
+        process = _processes.get(token)
+        if process and process.poll() is None:
+            process.kill()
+        return {"stage": "cancelled"}
+
+
+@contextmanager
+def track_import(token: UUID | None):
+    if token is not None:
+        with _import_lock:
+            if token in _imports:
+                raise HTTPException(409, "This import is already running.")
+            _imports[token] = ("uploading", None)
+    previous = _current_token.set(token)
+    try:
+        check_cancelled()
+        yield
+    finally:
+        _current_token.reset(previous)
+        if token is not None:
+            with _import_lock:
+                _imports.pop(token)
+
+
+def set_stage(token: UUID | None, stage: str, log: Path | None = None):
+    if token is not None:
+        with _import_lock:
+            check_cancelled()
+            _imports[token] = (stage, log)
+
+
+@router.get("/progress/{token}")
+def import_progress(token: UUID) -> dict:
+    with _import_lock:
+        if token in _cancelled:
+            return {"stage": "cancelled"}
+        stage, log = _imports.get(token, (None, None))
+        result = {"stage": stage}
+        if log:
+            try:
+                with log.open("rb") as stream:
+                    stream.seek(max(0, log.stat().st_size - 4096))
+                    lines = stream.read().split(b"\n")
+            except OSError:
+                return result
+    if log:
+        for line in reversed(lines[:-1]):
+            fields = line.split()
+            if len(fields) == 5 and fields[0] == b"stats":
+                for key, raw in zip(("downloaded", "total", "speed", "eta"), fields[1:]):
+                    try:
+                        value = float(raw)
+                    except ValueError:
+                        continue
+                    if math.isfinite(value) and value >= 0:
+                        result[key] = value
+                break
+    return result
+
+
 @contextmanager
 def operation_slot():
     if not _operations.acquire(blocking=False):
@@ -109,6 +199,8 @@ def operation_slot():
     try:
         yield
     except OSError as exc:
+        if exc.errno == errno.ENOSPC or getattr(exc, "winerror", None) in (39, 112):
+            raise HTTPException(507, DISK_FULL) from exc
         logger.exception("Media storage operation failed.")
         raise HTTPException(507, "Could not write media to local storage. Check available space and permissions.") from exc
     finally:
@@ -139,19 +231,41 @@ def executable(name: str) -> str:
     return path
 
 
-def run_tool(args: list[str], timeout: int, failure: str, status: int) -> str:
+def run_tool(args: list[str], timeout: int, failure: str, status: int, *, capture_errors: bool = False, stdout: BinaryIO | None = None) -> str:
     try:
-        result = subprocess.run(
-            args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-            encoding="utf-8", errors="replace", timeout=timeout, check=True,
-        )
+        options = dict(stdin=subprocess.DEVNULL, stdout=stdout or subprocess.PIPE,
+                       stderr=subprocess.PIPE if capture_errors else subprocess.DEVNULL,
+                       encoding="utf-8", errors="replace")
+        token = _current_token.get()
+        if token is None:
+            return subprocess.run(args, **options, timeout=timeout, check=True).stdout or ""
+        with _import_lock:
+            check_cancelled()
+            process = subprocess.Popen(args, **options)
+            _processes[token] = process
+        try:
+            with process:
+                try:
+                    output, errors = process.communicate(timeout=timeout)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.communicate()
+                    raise
+        finally:
+            with _import_lock:
+                del _processes[token]
+        check_cancelled()
+        if process.returncode:
+            raise subprocess.CalledProcessError(process.returncode, args, stderr=errors)
+        return output or ""
     except subprocess.TimeoutExpired as exc:
         raise HTTPException(504, f"{failure} The operation timed out.") from exc
     except subprocess.CalledProcessError as exc:
+        if exc.stderr and "no space left on device" in exc.stderr.lower():
+            raise HTTPException(507, DISK_FULL) from exc
         raise HTTPException(status, failure) from exc
     except OSError as exc:
         raise HTTPException(503, "Could not start a required media tool.") from exc
-    return result.stdout
 
 
 def probe(path: Path) -> dict:
@@ -166,7 +280,7 @@ def ffmpeg(path: Path, options: list[str], output: Path, failure: str) -> None:
         executable("ffmpeg"), "-v", "error", "-nostdin", "-xerror",
         "-copyts", "-start_at_zero", *_input_options, "-i", str(path),
         "-map_metadata", "-1", "-map_chapters", "-1", *options, str(output),
-    ], 1200, failure, 422)
+    ], 1200, failure, 422, capture_errors=True)
 
 
 def display_name(name: str) -> str:
@@ -174,11 +288,11 @@ def display_name(name: str) -> str:
     return "".join(char for char in leaf if char.isprintable()).strip()[:200] or "Imported media"
 
 
-def inspect_and_publish(folder: Path, name: str, source: Literal["local", "youtube"]) -> Media:
+def inspect_and_publish(folder: Path, name: str, source: Literal["local", "youtube"], token: UUID | None = None) -> Media:
+    set_stage(token, "inspecting")
     path = folder / "source"
     size = path.stat().st_size
-    if size > MAX_BYTES:
-        raise HTTPException(413, "Media exceeds the 1 GiB limit.")
+    check_size(size, source)
     info = probe(path)
     container = info.get("format", {})
     try:
@@ -220,6 +334,7 @@ def inspect_and_publish(folder: Path, name: str, source: Literal["local", "youtu
             mime = {"wav": "audio/wav", "mp3": "audio/mpeg", "m4a": "audio/mp4"}[format_name]
     original = mime is not None
     if not original:
+        set_stage(token, "converting")
         if video:
             mime = "video/mp4"
             options = [
@@ -241,7 +356,9 @@ def inspect_and_publish(folder: Path, name: str, source: Literal["local", "youtu
         playback_mime=mime, playback_uses_original=original,
     )
     (folder / "metadata.json").write_text(media.model_dump_json(), encoding="utf-8")
-    folder.rename(MEDIA_ROOT / media.id.hex)
+    with _import_lock:
+        check_cancelled()
+        folder.rename(MEDIA_ROOT / media.id.hex)
     return media
 
 
@@ -276,49 +393,79 @@ def downloader() -> list[str]:
     raise HTTPException(503, "yt-dlp is unavailable. Install the optional media requirements.")
 
 
+def check_size(size: int, source: Literal["local", "youtube"] = "local") -> None:
+    limit = YOUTUBE_MAX_BYTES if source == "youtube" else MAX_BYTES
+    if size > limit:
+        raise HTTPException(413, f"Media exceeds the {limit / 1024**3:g} GiB limit.")
+
+
 @router.post("/upload", status_code=201)
-async def upload(request: Request, filename: Annotated[str, Query(min_length=1, max_length=512)]) -> Media:
+async def upload(request: Request, filename: Annotated[str, Query(min_length=1, max_length=512)], token: UUID | None = None) -> Media:
     if request.headers.get("content-type") != "application/octet-stream":
         raise HTTPException(415, "Send the media file as application/octet-stream.")
     length = request.headers.get("content-length", "")
-    if length.isdecimal() and int(length) > MAX_BYTES:
-        raise HTTPException(413, "Media exceeds the 1 GiB limit.")
-    with operation_slot(), staging_folder() as temporary:
+    expected = int(length) if length.isdecimal() else None
+    if expected is not None:
+        check_size(expected)
+    with operation_slot(), staging_folder() as temporary, track_import(token):
         folder = Path(temporary)
+        if expected and shutil.disk_usage(folder).free < expected:
+            raise HTTPException(507, DISK_FULL)
         size = 0
         try:
             async with await anyio.open_file(folder / "source", "wb") as file:
-                with anyio.fail_after(1200):
+                with anyio.fail_after(1200) as scope:
+                    if token is not None:
+                        _uploads[token] = scope
+                    check_cancelled()
                     async for chunk in request.stream():
                         size += len(chunk)
-                        if size > MAX_BYTES:
-                            raise HTTPException(413, "Media exceeds the 1 GiB limit.")
-                        await file.write(chunk)
+                        check_size(size)
+                        data = memoryview(chunk)
+                        for offset in range(0, len(data), WRITE_CHUNK_BYTES):
+                            await file.write(data[offset:offset + WRITE_CHUNK_BYTES])
         except (ClientDisconnect, TimeoutError) as exc:
             raise HTTPException(408, "The media upload was interrupted.") from exc
+        finally:
+            if token is not None:
+                _uploads.pop(token, None)
+        check_cancelled()
+        if expected is not None and size != expected:
+            raise HTTPException(408, "The media upload was interrupted.")
         if not size:
             raise HTTPException(422, "The uploaded file is empty.")
-        return await anyio.to_thread.run_sync(inspect_and_publish, folder, filename, "local")
+        return await anyio.to_thread.run_sync(inspect_and_publish, folder, filename, "local", token)
 
 
 @router.post("/youtube", status_code=201, max_body_size=4096)
-def import_youtube(body: YouTubeImport) -> Media:
+def import_youtube(body: YouTubeImport, token: UUID | None = None) -> Media:
     url = youtube_url(body.url)
     tool = downloader()
     executable("ffprobe")
-    with operation_slot(), staging_folder() as temporary:
+    with operation_slot(), staging_folder() as temporary, track_import(token):
         folder = Path(temporary)
-        title = run_tool([
+        args = [
             *tool, "--ignore-config", "--no-plugin-dirs", "--no-remote-components", "--js-runtimes", "node",
-            "--use-extractors", "youtube", "--no-playlist", "--no-progress", "--no-warnings",
-            "--socket-timeout", "20", "--retries", "2", "--max-filesize", str(MAX_BYTES),
+            "--use-extractors", "youtube", "--no-playlist", "--progress", "--newline", "--no-warnings",
+            "--progress-template", "download:stats %(progress.downloaded_bytes)s %(progress.total_bytes)s "
+            "%(progress.speed)s %(progress.eta)s",
+            "--socket-timeout", "20", "--retries", "2", "--max-filesize", str(YOUTUBE_MAX_BYTES),
             "--match-filters", f"!is_live & !is_upcoming & duration <= {MAX_DURATION}",
             "-f", "b[protocol=https]", "--no-simulate", "--print", "after_move:%(title)j",
             "-o", str(folder / "source"), "--", url,
-        ], 900, "YouTube retrieval failed. Check the link, network, and video availability.", 502)
+        ]
+        log = folder / "download.log"
+        with log.open("wb") as stream:
+            set_stage(token, "downloading", log)
+            run_tool(args, 900, "YouTube retrieval failed. Check the link, network, and video availability.",
+                     502, stdout=stream)
+        set_stage(token, "inspecting")
+        with log.open(encoding="utf-8", errors="replace") as stream:
+            title = next((line for line in stream if line.startswith('"')), "")
+        log.unlink()
         if not (folder / "source").is_file():
             raise HTTPException(422, "YouTube did not provide an eligible video within the size and duration limits.")
-        return inspect_and_publish(folder, json.loads(title.strip()) if title.strip() else "YouTube video", "youtube")
+        return inspect_and_publish(folder, json.loads(title.strip()) if title.strip() else "YouTube video", "youtube", token)
 
 
 def media_folder(media_id: UUID) -> Path:
@@ -391,7 +538,13 @@ def waveform(media_id: UUID) -> WaveformPeaks:
 
 
 @router.post("/{media_id}/convert/{output}")
-def convert(media_id: UUID, output: Output) -> Conversion:
+def convert(media_id: UUID, output: Output, token: UUID | None = None) -> Conversion:
+    with track_import(token):
+        set_stage(token, "converting")
+        return convert_audio(media_id, output)
+
+
+def convert_audio(media_id: UUID, output: Output) -> Conversion:
     media = metadata(media_id)
     audio = next((stream for stream in media.streams if stream.kind == "audio"), None)
     if audio is None:
@@ -407,7 +560,8 @@ def convert(media_id: UUID, output: Output) -> Conversion:
         with operation_slot(), staging_folder() as temporary:
             pending = Path(temporary) / target.name
             ffmpeg(folder / "source", options, pending, "Audio conversion failed. Check the source and FFmpeg encoders.")
-            with _publish_lock:
+            with _import_lock:
+                check_cancelled()
                 if not target.is_file():
                     pending.rename(target)
     return Conversion(media_id=media_id, output=output, format=format_name, size_bytes=target.stat().st_size)
