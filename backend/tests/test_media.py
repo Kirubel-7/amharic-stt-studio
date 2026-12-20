@@ -259,6 +259,20 @@ class MediaIntegrationTests(unittest.TestCase):
         self.assertEqual(self.client.get(f"{url}/download/speech").status_code, 404)
         self.assertEqual(self.client.post(f"{url}/convert/speech?token={uuid4()}").status_code, 200)
 
+    def test_segment_download_preserves_source_samples(self):
+        source = self.generate("source.wav", "-f", "lavfi", "-i", "sine=d=1:r=44100", "-ac", "2")
+        info = self.upload(source, "recording.wav").json()
+        url = f"/media/{info['id']}/segment.wav"
+        response = self.client.get(url, params={"start_ms": 130, "end_ms": 450})
+        self.assertEqual(response.status_code, 200)
+        with wave.open(io.BytesIO(response.content)) as clip, wave.open(str(source)) as original:
+            self.assertEqual((clip.getframerate(), clip.getnchannels(), clip.getnframes()), (44100, 2, 14112))
+            original.setpos(5733)
+            self.assertEqual(clip.readframes(14112), original.readframes(14112))
+        self.assertEqual(self.client.get(url + "?start_ms=800&end_ms=1001").status_code, 422)
+        self.assertEqual(self.client.get(f"/media/{info['id']}/playback").content, source.read_bytes())
+        self.assertFalse(list((media.MEDIA_ROOT / ".staging").iterdir()))
+
     def test_audio_upload_round_trip_and_all_standalone_formats(self):
         source = self.generate("source.wav", "-f", "lavfi", "-i", "sine=d=1:r=44100", "-ac", "2")
         result = self.upload(source, "../../recording.mp4")

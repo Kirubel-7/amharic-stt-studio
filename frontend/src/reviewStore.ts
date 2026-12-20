@@ -26,7 +26,39 @@ function afterEdit(entry: ReviewEntry, text: string, caret?: number) {
   })
 }
 
+export type SavedReview = {
+  transcript: Transcript
+  highlights?: Highlight[]
+  corrected_text?: string | null
+  review_state?: ReviewState | null
+}
+
+export function savedReview(entry?: ReviewEntry): SavedReview | undefined {
+  if (!entry?.result) return
+  const { media_id, segment_id, start_ms, end_ms, provider, model, text, duration_seconds,
+    processing_seconds, input_tokens, output_tokens } = entry.result
+  const transcript = { media_id, segment_id, start_ms, end_ms, provider, model, text,
+    duration_seconds, processing_seconds, input_tokens, output_tokens }
+  return { transcript, highlights: entry.highlights ?? [], corrected_text: entry.correctedText ?? null,
+    review_state: entry.reviewState ?? 'transcribed' }
+}
+
+// The active result stays in the existing editor/export fields. Only inactive
+// successes live in alternatives, with at most one per provider.
+function selectProvider(projectId: string, entry: ReviewEntry, provider: Provider): ReviewEntry {
+  if (entry.result?.provider === provider) return entry
+  const alternatives = { ...entry.alternatives }
+  const current = savedReview(entry)
+  if (current) alternatives[current.transcript.provider] = current
+  const saved = alternatives[provider]
+  delete alternatives[provider]
+  if (!saved) return { alternatives }
+  return { alternatives, result: { ...saved.transcript, projectId }, highlights: saved.highlights ?? [],
+    correctedText: saved.corrected_text ?? null, reviewState: saved.review_state ?? 'transcribed' }
+}
+
 export type ReviewEntry = {
+  alternatives?: Partial<Record<Provider, SavedReview>>
   highlights?: Highlight[]
   result?: SavedTranscript
   error?: string
@@ -66,7 +98,7 @@ export function createReviewStore(send: (request: TranscriptionRequest) => Promi
   const listeners = new Set<() => void>()
   // Undo/redo returns the exact arrays kept by the segment draft. Keep completed
   // work only as long as those edits remain reachable, never resume old jobs.
-  const history = new WeakMap<Segment[], ProjectReview['entries']>()
+  const history = new WeakMap<Segment[], { projectId: string; project: ProjectReview }>()
 
   function publish(next: typeof snapshot) {
     snapshot = next
@@ -90,22 +122,25 @@ export function createReviewStore(send: (request: TranscriptionRequest) => Promi
       return
     }
     if (current.segments === segments) return
-    history.set(current.segments, current.entries)
-    const restored = history.get(segments)
+    history.set(current.segments, { projectId, project: current })
+    const priorDraft = history.get(segments)
+    const restored = priorDraft?.projectId === projectId ? priorDraft.project : undefined
     const prior = new Map(current.segments.map((segment) => [segment.id, segment]))
     const entries: Record<string, ReviewEntry> = {}
     const overrides: ProjectReview['overrides'] = {}
     for (const segment of segments) {
       const previous = prior.get(segment.id)
       const entry = current.entries[segment.id]
-      const saved = restored?.[segment.id]
+      const saved = restored?.entries[segment.id]
       if (current.overrides[segment.id]) overrides[segment.id] = current.overrides[segment.id]
       if (entry && previous?.startMs === segment.startMs && previous.endMs === segment.endMs) {
         entries[segment.id] = segment.included ? entry : { ...entry, job: undefined }
-      } else if (saved?.result?.projectId === projectId && saved.result.media_id === mediaId &&
-        saved.result.start_ms === segment.startMs && saved.result.end_ms === segment.endMs) {
-        entries[segment.id] = { ...saved, job: undefined }
-      } else if (entry?.result || entry?.job || entry?.outdated) {
+      } else if (saved && restored?.mediaId === mediaId &&
+        (saved.result || saved.alternatives)) {
+        overrides[segment.id] ??= restored.overrides[segment.id]
+        entries[segment.id] = selectProvider(projectId, { ...saved, job: undefined },
+          overrides[segment.id] ?? current.defaultProvider)
+      } else if (entry?.result || entry?.alternatives || entry?.job || entry?.outdated) {
         entries[segment.id] = { outdated: true }
       }
     }
@@ -219,10 +254,20 @@ export function createReviewStore(send: (request: TranscriptionRequest) => Promi
       updateEntry(projectId, id, { highlights: afterEdit(entry, entry.result.text), correctedText: null, reviewState: 'in_review' })
     },
     setDefault(projectId: string, provider: Provider) {
-      update(projectId, { defaultProvider: provider })
+      if (snapshot.active?.projectId === projectId) return
+      const project = snapshot.projects[projectId]
+      const entries = { ...project.entries }
+      for (const [id, entry] of Object.entries(entries)) {
+        if (!project.overrides[id]) entries[id] = selectProvider(projectId, entry, provider)
+      }
+      update(projectId, { defaultProvider: provider, entries })
     },
     setOverride(projectId: string, id: string, provider: Provider | undefined) {
-      update(projectId, { overrides: { ...snapshot.projects[projectId].overrides, [id]: provider } })
+      const project = snapshot.projects[projectId]
+      if (project.entries[id]?.job) return
+      const entry = selectProvider(projectId, project.entries[id] ?? {}, provider ?? project.defaultProvider)
+      update(projectId, { overrides: { ...project.overrides, [id]: provider },
+        entries: { ...project.entries, [id]: entry } })
     },
     start,
     stop(projectId: string) {

@@ -1,8 +1,12 @@
 ﻿import type { Media } from './media'
 import type { Provider, Transcript } from './transcription'
-import type { Highlight, ProjectReview, ReviewState } from './reviewStore'
+import { savedReview } from './reviewStore.ts'
+import type { ProjectReview, ReviewEntry, SavedReview } from './reviewStore'
 
-export type StoredSegment = { id: string; start_ms: number; end_ms: number; included: boolean; provider: Provider | null; transcript: Transcript | null; highlights?: Highlight[]; corrected_text?: string | null; review_state?: ReviewState | null }
+export type StoredSegment = Omit<SavedReview, 'transcript'> & {
+  id: string; start_ms: number; end_ms: number; included: boolean; provider: Provider | null
+  transcript: Transcript | null; alternatives?: ReviewEntry['alternatives']
+}
 export type DocumentSettings = { title: string; author: string; inclusion: 'reviewed' | 'all'; timestamps: boolean; format: 'txt' | 'md' | 'docx' }
 export type ProjectRecord = { id: string; title: string; created_at: string; updated_at: string; revision: number; media_id: string | null; default_provider: Provider; segments: StoredSegment[]; document?: DocumentSettings }
 export type ProjectContent = Pick<ProjectRecord, 'title' | 'media_id' | 'default_provider' | 'segments' | 'document'>
@@ -20,16 +24,10 @@ export function projectContent(title: string, media: Media | undefined, source: 
   return {
     title, media_id: media.id, default_provider: source.defaultProvider,
     segments: source.segments.map((segment) => {
-      const result = source.entries[segment.id]?.result
+      const entry = source.entries[segment.id]
       return { id: segment.id, start_ms: segment.startMs, end_ms: segment.endMs, included: segment.included,
-        provider: source.overrides[segment.id] ?? null,
-        highlights: result ? source.entries[segment.id]?.highlights ?? [] : [],
-        corrected_text: result ? source.entries[segment.id]?.correctedText ?? null : null,
-        review_state: result ? source.entries[segment.id]?.reviewState ?? 'transcribed' : null,
-        transcript: result ? { media_id: result.media_id, segment_id: result.segment_id, start_ms: result.start_ms,
-          end_ms: result.end_ms, provider: result.provider, model: result.model, text: result.text,
-          duration_seconds: result.duration_seconds, processing_seconds: result.processing_seconds,
-          input_tokens: result.input_tokens, output_tokens: result.output_tokens } : null }
+        provider: source.overrides[segment.id] ?? null, alternatives: entry?.alternatives ?? {},
+        ...(savedReview(entry) ?? { transcript: null, highlights: [], corrected_text: null, review_state: null }) }
     }),
   }
 }
