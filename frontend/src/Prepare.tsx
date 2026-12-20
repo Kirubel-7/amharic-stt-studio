@@ -5,9 +5,9 @@ import {
   ArrowDownToLine, ArrowRight, AudioLines, FileAudio, FolderOpen, Link2, Upload, Video,
 } from 'lucide-react'
 import {
-  convertMedia, downloadUrl, formatDuration, formatSize, importYouTube, playbackUrl, uploadMedia,
+  cancelMedia, convertMedia, downloadUrl, formatDuration, formatSize, importYouTube, playbackUrl, uploadMedia,
 } from './media'
-import type { AudioFormat, Media, Output, Preparation } from './media'
+import type { AudioFormat, Media, MediaAction, Preparation } from './media'
 import { Badge, Button, EmptyState, Input, Progress } from './ui'
 
 const formats: AudioFormat[] = ['wav', 'mp3', 'm4a', 'flac']
@@ -26,44 +26,64 @@ export function Prepare({ activeId, preparations, update }: {
   const fileInput = useRef<HTMLInputElement>(null)
   const standalone = !activeId || standaloneSelected
   const key = standalone ? 'standalone' : activeId
-  const { media, conversion, pending, error } = preparations[key] ?? empty
+  const { media, conversion, pending, percent, error, cancel, cancelled, retry } = preparations[key] ?? empty
   const audio = media?.streams.find((stream) => stream.kind === 'audio')
 
-  async function convert(source: Media, output: Output) {
-    update(key, { pending: output === 'speech' ? 'Preparing transcription audio…' : 'Converting audio…', error: undefined })
-    try {
-      update(key, { conversion: await convertMedia(source.id, output) })
-    } catch (error) {
-      update(key, { error: error instanceof Error ? error.message : 'Audio preparation failed.' })
-    } finally {
-      update(key, { pending: undefined })
-    }
-  }
-
-  async function importMedia(load: () => Promise<Media>, message: string) {
+  async function run(action: MediaAction) {
     if (pending) return
-    update(key, { pending: message, error: undefined })
+    const controller = new AbortController()
+    const attempt = { token: crypto.randomUUID(), signal: controller.signal }
+    let cancellation: Promise<boolean> | undefined
+    let retryAction = action
+    function stop() {
+      if (attempt.signal.aborted) return
+      update(key, { pending: 'Cancelling...', percent: undefined, cancel: undefined })
+      controller.abort()
+      cancellation = cancelMedia(attempt.token).then(() => true, () => false)
+    }
+    function report(pending: string, percent?: number) {
+      if (!attempt.signal.aborted) update(key, { pending, percent })
+    }
+    update(key, { cancel: stop, retry: undefined, cancelled: false, error: undefined, percent: undefined,
+      pending: typeof action === 'string' ? 'Downloading YouTube media...' : 'Checking local file...' })
     try {
-      const source = await load()
-      update(key, { media: source, conversion: undefined })
-      if (!standalone && source.streams.some((stream) => stream.kind === 'audio')) {
-        await convert(source, 'speech')
+      if (typeof retryAction === 'string' || retryAction instanceof File) {
+        const source = typeof retryAction === 'string'
+          ? await importYouTube(retryAction, report, attempt)
+          : await uploadMedia(retryAction, report, attempt)
+        attempt.signal.throwIfAborted()
+        if (standalone || !source.streams.some(stream => stream.kind === 'audio')) {
+          update(key, { media: source, conversion: undefined })
+          return
+        }
+        retryAction = { source, output: 'speech', importing: true }
       }
+      const { source, output, importing } = retryAction
+      report(output === 'speech' ? 'Converting audio for transcription...' : 'Converting audio...')
+      const converted = await convertMedia(source.id, output, attempt)
+      attempt.signal.throwIfAborted()
+      update(key, importing ? { media: source, conversion: converted } : { conversion: converted })
     } catch (error) {
-      update(key, { error: error instanceof Error ? error.message : 'Media import failed.' })
+      if (cancellation) {
+        const confirmed = await cancellation
+        update(key, { cancelled: confirmed, retry: retryAction,
+          error: confirmed ? undefined : 'Could not confirm cancellation. The backend may still be working.' })
+      } else {
+        update(key, { retry: retryAction, error: error instanceof Error ? error.message : 'Media preparation failed.' })
+      }
     } finally {
-      update(key, { pending: undefined })
+      update(key, { cancel: undefined, percent: undefined, pending: undefined })
     }
   }
 
   function importFile(file?: File) {
-    if (file) void importMedia(() => uploadMedia(file), 'Importing and inspecting media…')
+    if (file) void run(file)
   }
 
   function submitUrl(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const videoUrl = url.trim()
-    if (videoUrl) void importMedia(() => importYouTube(videoUrl), 'Retrieving and inspecting YouTube media…')
+    if (videoUrl) void run(videoUrl)
   }
 
   return (
@@ -81,11 +101,15 @@ export function Prepare({ activeId, preparations, update }: {
         ) : <Link className="button" to="/projects"><FolderOpen size={15} /> Open a project</Link>}
       </div>
 
-      {(pending || error) && <div className="prepare-feedback">
+      {(pending || error || cancelled) && <div className="prepare-feedback">
         {pending && <div className="panel prepare-notice" role="status">
-          <p>{pending}</p><Progress label={pending} />
+          <p>{pending}{percent != null && ` ${percent}%`}</p><Progress value={percent} label={pending} />
+          {cancel && <Button onClick={cancel}>Cancel</Button>}
         </div>}
-        {error && <div className="prepare-error" role="alert">{error}</div>}
+        {(error || cancelled) && <div className={error ? 'prepare-error' : 'panel prepare-notice'} role={error ? 'alert' : 'status'}>
+          <p>{error || 'Media preparation cancelled.'}</p>
+          {retry && <Button onClick={() => void run(retry)}>Retry</Button>}
+        </div>}
       </div>}
 
       <div className="prepare-grid">
@@ -139,7 +163,7 @@ export function Prepare({ activeId, preparations, update }: {
                 </select>
                 <div className="prepare-actions">
                   <Button primary disabled={!media || !audio || !!pending} onClick={() => {
-                    if (media) void convert(media, format)
+                    if (media) void run({ source: media, output: format })
                   }}><AudioLines size={16} /> Extract &amp; Convert</Button>
                   {conversion && <a className="button" href={downloadUrl(conversion)}>
                     <ArrowDownToLine size={16} /> Download {conversion.format.toUpperCase()}
@@ -151,8 +175,8 @@ export function Prepare({ activeId, preparations, update }: {
                 <p>{!media ? 'Audio is prepared automatically after import.' : !audio
                   ? 'Import a recording with audio to prepare it for transcription.' : conversion
                     ? '16 kHz mono PCM WAV is ready on the source timeline.' : 'Audio is prepared as 16 kHz mono PCM WAV.'}</p>
-                {media && audio && !conversion && !pending &&
-                  <Button onClick={() => void convert(media, 'speech')}>Retry audio preparation</Button>}
+                {media && audio && !conversion && !pending && !retry &&
+                  <Button onClick={() => void run({ source: media, output: 'speech' })}>Retry audio preparation</Button>}
               </>
             )}
           </section>
@@ -161,7 +185,7 @@ export function Prepare({ activeId, preparations, update }: {
         <section className="panel prepare-card preview-card" aria-labelledby="preview-title">
           <div className="prepare-card-heading">
             <h2 id="preview-title">Imported media preview</h2>
-            {media && <span className="media-duration">{formatDuration(media.duration_seconds)}</span>}
+            {media && <span className="media-duration">{!pending && !error && !cancelled && 'Ready · '}{formatDuration(media.duration_seconds)}</span>}
           </div>
           {media ? <MediaPreview key={media.id} media={media} /> :
             <EmptyState icon={<FileAudio size={25} />} title="No media imported" description="Browse for a file or fetch a YouTube video to preview it here." />}
