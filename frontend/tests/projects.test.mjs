@@ -1,7 +1,7 @@
 ﻿import test from 'node:test'
 import assert from 'node:assert/strict'
 import { setTimeout } from 'node:timers'
-import { createSaveQueue, projectContent } from '../src/projects.ts'
+import { createSaveQueue, projectContent, projectProgress } from '../src/projects.ts'
 import { createReviewStore } from '../src/reviewStore.ts'
 import { createSegmentDraft } from '../src/segments.ts'
 import { preview } from '../src/preview.ts'
@@ -186,4 +186,42 @@ test('provider selection swaps independent reviews and exports only the active r
   store.setSource('a', media.id, [{ ...segments[0], endMs: 900 }])
   assert.deepEqual(snapshot().alternatives, {})
   assert.equal(snapshot().transcript, null)
+})
+
+test('progress counts only selected transcripts and reviewed included segments after restart', async () => {
+  const reviewed = { included: true, transcript: { text: 'selected' }, review_state: 'reviewed' }
+  const saved = { ...record('a', 1, 'Project'), media_id: 'media', segments: [
+    reviewed,
+    { ...reviewed, review_state: 'in_review' },
+    { included: true, transcript: null, alternatives: { hohe: reviewed } },
+    { ...reviewed, included: false },
+  ] }
+  const expected = { mediaId: 'media', segmented: true, included: 3, transcription: 67, review: 33 }
+  assert.deepEqual(projectProgress(saved), expected)
+  const queue = createSaveQueue(async (id, revision, data) => ({ ...saved, ...data, revision: revision + 1 }))
+  queue.initialize(JSON.parse(JSON.stringify(saved)))
+  assert.deepEqual(queue.progress('a'), expected)
+  queue.update('a', { ...saved, segments: [reviewed] })
+  assert.deepEqual(queue.progress('a'), expected)
+  await tick()
+  assert.deepEqual(queue.progress('a'), { ...expected, segmented: false, included: 1, transcription: 100, review: 100 })
+  assert.deepEqual(projectProgress({ ...saved, segments: [{ ...reviewed, included: false }] }),
+    { ...expected, segmented: false, included: 0, transcription: 0, review: 0 })
+})
+
+test('renaming keeps saved segments and the separate document title on reopen', async () => {
+  const initial = { ...record('a', 1, 'Before'), media_id: 'media',
+    document: { title: 'Book' }, segments: [{ included: true, transcript: { text: 'original' }, corrected_text: 'edited' }] }
+  let persisted = initial
+  const queue = createSaveQueue(async (id, revision, data) => {
+    persisted = { ...initial, ...data, id, revision: revision + 1 }
+    return persisted
+  })
+  queue.initialize(initial)
+  queue.update('a', { ...queue.content('a'), title: 'After' })
+  await tick()
+  queue.initialize(JSON.parse(JSON.stringify(persisted)))
+  assert.equal(queue.content('a').title, 'After')
+  assert.deepEqual(queue.content('a').segments, initial.segments)
+  assert.deepEqual(queue.content('a').document, initial.document)
 })

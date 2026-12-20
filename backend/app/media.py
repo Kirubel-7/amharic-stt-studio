@@ -567,7 +567,6 @@ def convert_audio(media_id: UUID, output: Output) -> Conversion:
     return Conversion(media_id=media_id, output=output, format=format_name, size_bytes=target.stat().st_size)
 
 
-@router.head("/{media_id}/download/{output}", include_in_schema=False)
 def segment_output():
     # Request-scoped dependency keeps the file alive through streaming and
     # removes it on completion, extraction failure or disconnect.
@@ -604,6 +603,7 @@ def download_segment(media_id: UUID, start_ms: int, end_ms: int,
     return FileResponse(target, media_type="audio/wav")
 
 
+@router.head("/{media_id}/download/{output}", include_in_schema=False)
 @router.get("/{media_id}/download/{output}")
 def download(media_id: UUID, output: Output) -> FileResponse:
     media = metadata(media_id)

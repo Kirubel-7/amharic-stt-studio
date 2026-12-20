@@ -41,7 +41,7 @@ to stop both services.
 ## Alpha limitations
 
 Projects and reviewed transcripts are saved locally. Preview and download
-TXT, Markdown or DOCX in Export. Local uploads allow up to 5 GiB and YouTube imports up to 1 GiB.
+TXT, Markdown, DOCX or PDF in Export. PDF preview uses the browser PDF viewer. Generation runs offline with bundled Noto Sans Ethiopic fonts (see backend/app/fonts/OFL.txt). Local uploads allow up to 5 GiB and YouTube imports up to 1 GiB.
 Both have a four-hour limit. Keep both servers on
 loopback for private testing.
 
