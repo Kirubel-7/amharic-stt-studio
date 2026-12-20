@@ -43,7 +43,13 @@ class Transcript(StrictModel):
     output_tokens: Annotated[int, Field(strict=True, ge=0)] | None
 
 
+class Highlight(StrictModel):
+    start: Annotated[int, Field(strict=True, ge=0)]
+    end: Annotated[int, Field(strict=True, gt=0)]
+
+
 class Segment(StrictModel):
+    highlights: list[Highlight] = Field(default_factory=list)
     id: Identifier
     start_ms: Milliseconds
     end_ms: Milliseconds
@@ -60,6 +66,18 @@ class Segment(StrictModel):
         if self.transcript and (self.transcript.segment_id != self.id or
                 self.transcript.start_ms != self.start_ms or self.transcript.end_ms != self.end_ms):
             raise ValueError("Transcript must match its segment and boundaries")
+        if self.highlights:
+            if not self.transcript:
+                raise ValueError("Highlights require a transcript")
+            text = self.corrected_text if self.corrected_text is not None else self.transcript.text
+            # Browser textarea offsets count UTF-16 units with normalized line breaks.
+            text = text.replace("\r\n", "\n").replace("\r", "\n")
+            length = len(text.encode("utf-16-le")) // 2
+            previous = 0
+            for marker in self.highlights:
+                if not previous <= marker.start < marker.end <= length:
+                    raise ValueError("Invalid or overlapping highlight")
+                previous = marker.end
         if not self.transcript and (self.corrected_text is not None or self.review_state is not None):
             raise ValueError("Review requires a transcript")
         if self.transcript and self.review_state is None:
@@ -271,6 +289,7 @@ def update_project(project_id: UUID, body: UpdateProject):
                     segment["transcript"] == prior.get("transcript")):
                 segment["transcript"] = None
                 segment["corrected_text"] = None
+                segment["highlights"] = []
                 segment["review_state"] = None
         db.execute("""UPDATE projects SET title=?, updated_at=?, revision=revision+1,
                    media_id=?, default_provider=?, segments=?, document=COALESCE(?, document)

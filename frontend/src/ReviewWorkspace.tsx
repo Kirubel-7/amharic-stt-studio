@@ -1,3 +1,4 @@
+import { TranscriptEditor } from './TranscriptEditor'
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { Link } from 'react-router'
 import { AudioLines, ListChecks, RotateCcw, Square, Zap } from 'lucide-react'
@@ -173,9 +174,11 @@ function ReviewEditor({ store, projectId, snapshot, video, models }: {
             </div>
             {showOriginal
               ? <div className="review-transcript" lang="am" dir="auto">{entry.result.text}</div>
-              : <textarea className="review-transcript review-editor" lang="am" dir="auto" aria-label="Corrected transcript"
-                disabled={!!entry.job} value={entry.correctedText ?? entry.result.text}
-                onChange={(event) => store.edit(projectId, selected.id, event.target.value)} />}
+              : <TranscriptEditor key={selected.id} disabled={!!entry.job} marks={entry.highlights ?? []}
+                text={entry.correctedText ?? entry.result.text}
+                highlight={(start, end) => store.highlight(projectId, selected.id, start, end)}
+                remove={index => store.removeHighlight(projectId, selected.id, index)}
+                edit={(text, caret) => store.edit(projectId, selected.id, text, caret)} />}
             <p className="review-result-meta">Audio {entry.result.duration_seconds.toFixed(3)} s · Processing {entry.result.processing_seconds.toFixed(2)} s
               {entry.result.input_tokens != null && ` · Input tokens ${entry.result.input_tokens.toLocaleString()}`}
               {entry.result.output_tokens != null && ` · Output tokens ${entry.result.output_tokens.toLocaleString()}`}

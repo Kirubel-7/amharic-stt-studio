@@ -1,8 +1,8 @@
 ﻿import type { Media } from './media'
 import type { Provider, Transcript } from './transcription'
-import type { ProjectReview, ReviewState } from './reviewStore'
+import type { Highlight, ProjectReview, ReviewState } from './reviewStore'
 
-export type StoredSegment = { id: string; start_ms: number; end_ms: number; included: boolean; provider: Provider | null; transcript: Transcript | null; corrected_text?: string | null; review_state?: ReviewState | null }
+export type StoredSegment = { id: string; start_ms: number; end_ms: number; included: boolean; provider: Provider | null; transcript: Transcript | null; highlights?: Highlight[]; corrected_text?: string | null; review_state?: ReviewState | null }
 export type DocumentSettings = { title: string; author: string; inclusion: 'reviewed' | 'all'; timestamps: boolean; format: 'txt' | 'md' | 'docx' }
 export type ProjectRecord = { id: string; title: string; created_at: string; updated_at: string; revision: number; media_id: string | null; default_provider: Provider; segments: StoredSegment[]; document?: DocumentSettings }
 export type ProjectContent = Pick<ProjectRecord, 'title' | 'media_id' | 'default_provider' | 'segments' | 'document'>
@@ -23,6 +23,7 @@ export function projectContent(title: string, media: Media | undefined, source: 
       const result = source.entries[segment.id]?.result
       return { id: segment.id, start_ms: segment.startMs, end_ms: segment.endMs, included: segment.included,
         provider: source.overrides[segment.id] ?? null,
+        highlights: result ? source.entries[segment.id]?.highlights ?? [] : [],
         corrected_text: result ? source.entries[segment.id]?.correctedText ?? null : null,
         review_state: result ? source.entries[segment.id]?.reviewState ?? 'transcribed' : null,
         transcript: result ? { media_id: result.media_id, segment_id: result.segment_id, start_ms: result.start_ms,

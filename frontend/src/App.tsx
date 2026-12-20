@@ -112,7 +112,7 @@ export function App() {
         overrides: Object.fromEntries(record.segments.filter((segment) => segment.provider).map((segment) => [segment.id, segment.provider!])),
         entries: Object.fromEntries(record.segments.filter((segment) => segment.transcript).map((segment) =>
           [segment.id, { result: { ...segment.transcript!, projectId: record.id },
-            correctedText: segment.corrected_text ?? null, reviewState: segment.review_state ?? 'transcribed' }])) })
+            highlights: segment.highlights ?? [], correctedText: segment.corrected_text ?? null, reviewState: segment.review_state ?? 'transcribed' }])) })
     }
     saves.initialize(record)
     loaded.current.add(record.id)

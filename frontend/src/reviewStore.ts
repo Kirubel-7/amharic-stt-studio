@@ -5,7 +5,29 @@ type Job = { request: TranscriptionRequest; state: 'queued' | 'transcribing' }
 type SavedTranscript = Transcript & { projectId: string }
 export type ReviewState = 'transcribed' | 'in_review' | 'reviewed'
 
+export type Highlight = { start: number; end: number }
+
+// A textarea edit replaces one span. Anchor the diff at the resulting caret
+// so repeated characters don't shift the edit into an adjacent marker.
+function afterEdit(entry: ReviewEntry, text: string, caret?: number) {
+  const before = (entry.correctedText ?? entry.result!.text).replace(/\r\n?/g, '\n')
+  const marks = entry.highlights ?? []
+  if (!marks.length || before === text) return marks
+  let end = before.length
+  const delta = text.length - end
+  while (end > 0 && end + delta > (caret ?? 0) && before[end - 1] === text[end + delta - 1]) end--
+  let start = 0
+  while (start < Math.min(end, end + delta) && before[start] === text[start]) start++
+  while (end > start && end + delta > start && before[end - 1] === text[end + delta - 1]) end--
+  return marks.flatMap(mark => {
+    if (mark.end <= start) return [mark]
+    if (mark.start >= end) return [{ start: mark.start + delta, end: mark.end + delta }]
+    return []
+  })
+}
+
 export type ReviewEntry = {
+  highlights?: Highlight[]
   result?: SavedTranscript
   error?: string
   job?: Job
@@ -132,7 +154,7 @@ export function createReviewStore(send: (request: TranscriptionRequest) => Promi
       if (!stillCurrent(request)) batch = { ...batch, skipped: batch.skipped + 1 }
       else if (result) {
         updateEntry(projectId, id, { job: undefined, error: undefined, outdated: false, result: { ...result, projectId },
-          correctedText: null, reviewState: 'transcribed' })
+          highlights: [], correctedText: null, reviewState: 'transcribed' })
         batch = { ...batch, succeeded: batch.succeeded + 1 }
       } else {
         updateEntry(projectId, id, { job: undefined, error })
@@ -161,10 +183,30 @@ export function createReviewStore(send: (request: TranscriptionRequest) => Promi
       return () => { listeners.delete(notify) }
     },
     setSource,
-    edit(projectId: string, id: string, text: string) {
+    highlight(projectId: string, id: string, start: number, end: number) {
+      const entry = snapshot.projects[projectId]?.entries[id]
+      if (!entry?.result || entry.job || start >= end) return
+      const highlights = []
+      for (const mark of entry.highlights ?? []) {
+        if (mark.end <= start || mark.start >= end) highlights.push(mark)
+        else {
+          start = Math.min(start, mark.start)
+          end = Math.max(end, mark.end)
+        }
+      }
+      highlights.push({ start, end })
+      highlights.sort((a, b) => a.start - b.start)
+      updateEntry(projectId, id, { highlights })
+    },
+    removeHighlight(projectId: string, id: string, index: number) {
+      const entry = snapshot.projects[projectId]?.entries[id]
+      if (!entry?.highlights || entry.job) return
+      updateEntry(projectId, id, { highlights: entry.highlights.filter((_, i) => i !== index) })
+    },
+    edit(projectId: string, id: string, text: string, caret?: number) {
       const entry = snapshot.projects[projectId]?.entries[id]
       if (!entry?.result || entry.job) return
-      updateEntry(projectId, id, { correctedText: text, reviewState: 'in_review' })
+      updateEntry(projectId, id, { highlights: afterEdit(entry, text, caret), correctedText: text, reviewState: 'in_review' })
     },
     markReviewed(projectId: string, id: string) {
       const entry = snapshot.projects[projectId]?.entries[id]
@@ -174,7 +216,7 @@ export function createReviewStore(send: (request: TranscriptionRequest) => Promi
     restoreOriginal(projectId: string, id: string) {
       const entry = snapshot.projects[projectId]?.entries[id]
       if (!entry?.result || entry.job) return
-      updateEntry(projectId, id, { correctedText: null, reviewState: 'in_review' })
+      updateEntry(projectId, id, { highlights: afterEdit(entry, entry.result.text), correctedText: null, reviewState: 'in_review' })
     },
     setDefault(projectId: string, provider: Provider) {
       update(projectId, { defaultProvider: provider })

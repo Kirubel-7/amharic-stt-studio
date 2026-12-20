@@ -179,3 +179,22 @@ test('preserves a valid result on exclusion and restore, and isolates media and 
   assert.deepEqual(project(store).entries, {})
   assert.equal(project(store).lastBatch, undefined)
 })
+
+test('markers follow edits, resolve independently and leave machine text intact', async () => {
+  const store = createReviewStore(async request => transcript(request, 'one two two'))
+  store.setSource('project-a', 'media-a', source())
+  await store.start('project-a', ['first'])
+  const entry = () => project(store).entries.first
+  const args = ['project-a', 'first']
+  store.highlight(...args, 8, 11)
+  store.highlight(...args, 4, 6)
+  store.highlight(...args, 5, 7)
+  assert.deepEqual(entry().highlights, [{ start: 4, end: 7 }, { start: 8, end: 11 }])
+  store.edit(...args, 'one two two two', 8)
+  assert.deepEqual(entry().highlights, [{ start: 8, end: 11 }, { start: 12, end: 15 }])
+  store.edit(...args, 'one two ten two', 11)
+  assert.deepEqual(entry().highlights, [{ start: 12, end: 15 }])
+  store.removeHighlight(...args, 0)
+  assert.deepEqual(entry().highlights, [])
+  assert.equal(entry().result.text, 'one two two')
+})
