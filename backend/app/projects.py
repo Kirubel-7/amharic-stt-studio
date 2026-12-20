@@ -1,7 +1,9 @@
 """Persistent local projects and optimistic concurrency."""
 import json
 import math
+import re
 import sqlite3
+import stat
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -11,6 +13,7 @@ from uuid import UUID, uuid4
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
+from . import media
 from .media import local_only, metadata
 from .documents import Settings, download
 from .providers import ProviderName as Provider
@@ -140,9 +143,10 @@ def validate_media(content):
 
 @router.post("", status_code=201)
 def create_project(body: CreateProject):
-    validate_media(body)
     project_id, timestamp = str(uuid4()), now()
     with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        validate_media(body)
         db.execute("INSERT INTO projects VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                    (project_id, body.title, timestamp, timestamp, 1,
                     str(body.media_id) if body.media_id else None, body.default_provider,
@@ -159,6 +163,85 @@ def list_projects():
     return [serialize(row) for row in rows]
 
 
+def linked(path: Path) -> bool:
+    info = path.lstat()
+    return stat.S_ISLNK(info.st_mode) or bool(getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+
+
+def managed_files(folder: Path) -> list[Path]:
+    # Published imports are flat UUID directories. Never traverse links or staging.
+    if not re.fullmatch("[0-9a-f]{32}", folder.name) or not folder.is_dir():
+        return []
+    if any(linked(path) for path in (folder.parent.parent, folder.parent, folder)):
+        return []
+    manifest = folder / "metadata.json"
+    files = list(folder.iterdir())
+    if manifest not in files or any(linked(f) or not f.is_file() for f in files):
+        return []
+    try:
+        data = json.loads(manifest.read_text(encoding="utf-8"))
+        if not isinstance(data, dict) or data.get("id") != str(UUID(folder.name)):
+            return []
+    except ValueError:
+        return []
+    return [f for f in files if f != manifest] + [manifest]
+
+
+def media_storage(*, cleanup=False, only: UUID | None = None):
+    total = unused = failed = 0
+    removed = []
+    with connect() as db:
+        # Serialize reference checks and deletion with project creation and saves.
+        if cleanup:
+            db.execute("BEGIN IMMEDIATE")
+        referenced = {row[0] for row in db.execute("SELECT media_id FROM projects WHERE media_id IS NOT NULL")}
+        root = media.MEDIA_ROOT
+        folders = [media.media_folder(only)] if only else (root.iterdir() if root.is_dir() else [])
+        for folder in folders:
+            try:
+                files = managed_files(folder)
+                if not files:
+                    continue
+                identifier = str(UUID(folder.name))
+                size = sum(f.stat().st_size for f in files)
+                if identifier not in referenced:
+                    if cleanup:
+                        for file in files:
+                            file.unlink()
+                        folder.rmdir()
+                        removed.append(identifier)
+                        continue
+                    unused += size
+                total += size
+            except OSError:
+                failed += 1
+    return {"total_bytes": total, "unused_bytes": unused, "removed": removed, "failed": failed}
+
+
+@router.get("/storage/media")
+def storage_usage():
+    return media_storage()
+
+
+@router.post("/storage/media/cleanup")
+def cleanup_media():
+    return media_storage(cleanup=True)
+
+
+@router.delete("/{project_id}")
+def delete_project(project_id: UUID):
+    with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute("SELECT media_id FROM projects WHERE id = ?", (str(project_id),)).fetchone()
+        if row is None:
+            raise HTTPException(404, "Project not found.")
+        db.execute("DELETE FROM projects WHERE id = ?", (str(project_id),))
+    # Commit first so a rollback can never restore a project with missing media.
+    if row["media_id"]:
+        return media_storage(cleanup=True, only=UUID(row["media_id"]))
+    return {"removed": [], "failed": 0}
+
+
 @router.get("/{project_id}")
 def get_project(project_id: UUID):
     with connect() as db:
@@ -170,7 +253,6 @@ def get_project(project_id: UUID):
 
 @router.put("/{project_id}")
 def update_project(project_id: UUID, body: UpdateProject):
-    validate_media(body)
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
         previous = db.execute("SELECT * FROM projects WHERE id = ?", (str(project_id),)).fetchone()
@@ -178,6 +260,7 @@ def update_project(project_id: UUID, body: UpdateProject):
             raise HTTPException(404, "Project not found.")
         if previous["revision"] != body.revision:
             raise HTTPException(409, "Project has changed. Reload before saving.")
+        validate_media(body)
         old = {item["id"]: item for item in json.loads(previous["segments"])}
         segments = [s.model_dump(mode="json") for s in body.segments]
         for segment in segments:

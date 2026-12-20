@@ -10,6 +10,32 @@ const content = (title) => ({ title, media_id: null, default_provider: 'saarai',
 const record = (id, revision, title) => ({ ...content(title), id, revision, created_at: '', updated_at: '' })
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0))
 
+test('deleting a project drops pending saves and review state only for that project', async () => {
+  let finish
+  let calls = 0
+  const queue = createSaveQueue(() => {
+    calls++
+    return new Promise(resolve => { finish = resolve })
+  })
+  const store = createReviewStore(async () => { throw new Error('Unexpected transcription') })
+  for (const id of ['a', 'b']) {
+    queue.initialize(record(id, 1, id))
+    store.setSource(id, 'shared', createSegmentDraft('shared', 1000).segments)
+  }
+  queue.update('a', content('Saving'))
+  queue.update('a', content('Queued'))
+  queue.remove('a')
+  store.remove('a')
+  finish(record('a', 2, 'Saving'))
+  await tick()
+  assert.equal(calls, 1)
+  assert.equal(queue.content('a'), undefined)
+  assert.equal(queue.dirtyAny(), false)
+  assert.equal(queue.content('b').title, 'b')
+  assert.equal(store.getSnapshot().projects.a, undefined)
+  assert.equal(store.getSnapshot().projects.b.mediaId, 'shared')
+})
+
 test('new and restored projects wait for a complete media and review state before saving', () => {
   const queue = createSaveQueue(async () => { throw new Error('Unexpected save') })
   queue.initialize(record('a', 1, 'A'))

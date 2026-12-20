@@ -139,6 +139,11 @@ export function createReviewStore(send: (request: TranscriptionRequest) => Promi
 
   return {
     getSnapshot: () => snapshot,
+    remove(projectId: string) {
+      const projects = { ...snapshot.projects }
+      delete projects[projectId]
+      publish({ ...snapshot, projects })
+    },
     restore(projectId: string, project: ProjectReview) {
       publish({ ...snapshot, projects: { ...snapshot.projects, [projectId]: project } })
     },

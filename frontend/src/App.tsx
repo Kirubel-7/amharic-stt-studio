@@ -7,7 +7,7 @@ import {
 } from 'lucide-react'
 import { healthLabel, useBackendHealth } from './health'
 import type { Health } from './health'
-import { formatDuration } from './media'
+import { formatDuration, formatSize } from './media'
 import type { Media, Preparation } from './media'
 import { Prepare } from './Prepare'
 import { ExportWorkspace } from './ExportWorkspace'
@@ -20,7 +20,7 @@ import { transcribe } from './transcription'
 import { discover, type Model } from './providers'
 import { ModelSettings } from './ModelSettings'
 import { Badge, Button, Dialog, EmptyState, Input, Progress } from './ui'
-import { createProject as createRemoteProject, createSaveQueue, getMedia, getProject, hasSpeech, listProjects, projectContent, saveProject } from './projects'
+import { cleanupMedia, deleteProject, storageUsage, createProject as createRemoteProject, createSaveQueue, getMedia, getProject, hasSpeech, listProjects, projectContent, saveProject } from './projects'
 import type { ProjectRecord } from './projects'
 
 type Project = { id: string; title: string; createdAt: Date }
@@ -52,6 +52,8 @@ export function App() {
   const [saves] = useState(() => createSaveQueue(saveProject))
   const [, setSaveVersion] = useState(0)
   const [projectError, setProjectError] = useState('')
+  const [deleting, setDeleting] = useState<Project>()
+  const [removing, setRemoving] = useState(false)
   const loaded = useRef(new Set<string>())
   const active = projects.find((project) => project.id === activeId)
   const activePreparation = activeId ? preparations[activeId] : undefined
@@ -127,6 +129,45 @@ export function App() {
     }))
   }
 
+  const preparing = Object.values(preparations).some(item => item.pending)
+
+  function forgetMedia(ids: string[], projectId?: string) {
+    setPreparations(previous => {
+      const next = { ...previous }
+      if (projectId) delete next[projectId]
+      for (const [key, item] of Object.entries(next)) {
+        if (item.media && ids.includes(item.media.id)) delete next[key]
+        else if (item.retry && typeof item.retry === 'object' && 'source' in item.retry &&
+          ids.includes(item.retry.source.id)) next[key] = { ...item, retry: undefined, cancelled: false, error: undefined }
+      }
+      return next
+    })
+  }
+
+  async function removeProject(id: string) {
+    setRemoving(true)
+    try {
+      const result = await deleteProject(id)
+      loaded.current.delete(id)
+      saves.remove(id)
+      reviewStore.remove(id)
+      forgetMedia(result.removed, id)
+      setSegmentation(previous => {
+        const next = { ...previous }
+        delete next[id]
+        return next
+      })
+      setActiveId(current => current === id ? undefined : current)
+      setProjects(previous => previous.filter(project => project.id !== id))
+      setProjectError(result.failed ? 'Project deleted. Some files could not be removed. Retry cleanup in Settings.' : '')
+    } catch {
+      setProjectError('Could not confirm project deletion. Check the backend and reload the project list.')
+    } finally {
+      setRemoving(false)
+      setDeleting(undefined)
+    }
+  }
+
   async function openProject(project: Project) {
     try {
       if (!loaded.current.has(project.id)) await restore(await getProject(project.id))
@@ -173,9 +214,20 @@ export function App() {
         </div>
       </header>
       {projectError && <p role="alert" className="prepare-error">{projectError}</p>}
+      {deleting && <Dialog title="Delete project?" onClose={() => { if (!removing) setDeleting(undefined) }}>
+        <p className="dialog-description">Permanently delete <strong dir="auto">{deleting.title}</strong>, its segments,
+          transcripts, corrections, saved settings and imported media used only by this project?
+          Shared media and original files will stay on disk. This cannot be undone.</p>
+        {preparations[deleting.id]?.pending || review.active?.projectId === deleting.id || saves.get(deleting.id)?.state === 'Saving'
+          ? <p role="status">Finish or stop this project's active work before deleting it.</p>
+          : <div className="dialog-actions">
+            <Button disabled={removing} onClick={() => setDeleting(undefined)}>Cancel</Button>
+            <Button disabled={removing} onClick={() => void removeProject(deleting.id)}>{removing ? 'Deleting...' : 'Delete permanently'}</Button>
+          </div>}
+      </Dialog>}
       <Routes>
         <Route path="/" element={<Navigate to="/projects" replace />} />
-        <Route path="/projects" element={<Projects projects={projects} activeId={activeId} preparations={preparations} onCreate={createProject} onOpen={openProject} />} />
+        <Route path="/projects" element={<Projects projects={projects} activeId={activeId} preparations={preparations} onCreate={createProject} onOpen={openProject} onDelete={setDeleting} />} />
         <Route path="/workspace" element={<Navigate to="/workspace/prepare" replace />} />
         {steps.map((step) => (
           <Route key={step.path} path={`/workspace/${step.path}`} element={
@@ -197,6 +249,7 @@ export function App() {
           } />
         ))}
         <Route path="/settings" element={<Settings health={health} retry={retry}>
+          <MediaStorage online={health === 'online'} busy={preparing || saves.dirtyAny() || !!review.active} onRemoved={forgetMedia} />
           {registryError && <p role="alert" className="prepare-error">{registryError}</p>}
           <ModelSettings models={models} online={health === 'online' && !registryError} transcribing={!!review.active} />
         </Settings>} />
@@ -206,12 +259,13 @@ export function App() {
   )
 }
 
-function Projects({ projects, activeId, preparations, onCreate, onOpen }: {
+function Projects({ projects, activeId, preparations, onCreate, onOpen, onDelete }: {
   projects: Project[]
   activeId?: string
   preparations: Record<string, Preparation>
   onCreate: (title: string) => void
   onOpen: (project: Project) => void
+  onDelete: (project: Project) => void
 }) {
   const [query, setQuery] = useState('')
   const [creating, setCreating] = useState(false)
@@ -253,7 +307,10 @@ function Projects({ projects, activeId, preparations, onCreate, onOpen }: {
                 <td>{preparations[project.id]?.media ? formatDuration(preparations[project.id].media!.duration_seconds) : '—'}</td>
                 <td><div className="table-progress">Not started <Progress value={0} label="Review progress" /></div></td>
                 <td>{project.createdAt.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}</td>
-                <td><Button onClick={() => onOpen(project)}>{activeId === project.id ? 'Resume' : 'Open'}<ArrowRight size={14} /></Button></td>
+                <td><div className="flex justify-end gap-2">
+                  <Button onClick={() => onOpen(project)}>{activeId === project.id ? 'Resume' : 'Open'}<ArrowRight size={14} /></Button>
+                  <Button aria-label={`Delete ${project.title}`} onClick={() => onDelete(project)}>Delete</Button>
+                </div></td>
               </tr>
             ))}
             {!filtered.length && <tr><td colSpan={5}>
@@ -334,4 +391,61 @@ function Settings({ health, retry, children }: { health: Health; retry: () => vo
       {children}
     </main>
   )
+}
+
+function MediaStorage({ online, busy, onRemoved }: {
+  online: boolean; busy: boolean; onRemoved: (ids: string[]) => void
+}) {
+  const [usage, setUsage] = useState<Awaited<ReturnType<typeof storageUsage>>>()
+  const [message, setMessage] = useState('')
+  const [confirming, setConfirming] = useState(false)
+  const [cleaning, setCleaning] = useState(false)
+  const [refresh, setRefresh] = useState(0)
+  useEffect(() => {
+    if (!online) return
+    let ignore = false
+    void storageUsage().then(result => {
+      if (!ignore) setUsage(result)
+    }).catch(() => {
+      if (!ignore) setMessage('Could not read media storage. Check the backend and try again.')
+    })
+    return () => { ignore = true }
+  }, [online, busy, refresh])
+
+  async function clean() {
+    setCleaning(true)
+    try {
+      const result = await cleanupMedia()
+      onRemoved(result.removed)
+      setMessage(result.failed ? 'Some files could not be removed. Close open media and try again.' :
+        `Removed ${result.removed.length} unused media imports.`)
+    } catch {
+      setMessage('Cleanup could not be confirmed. Check the backend and try again.')
+    } finally {
+      setRefresh(value => value + 1)
+      setCleaning(false)
+      setConfirming(false)
+    }
+  }
+
+  return <section className="panel settings-card">
+    <div className="settings-heading">
+      <h2>Media storage</h2>
+      <Button className="sm:ml-auto" disabled={!online || busy || !usage?.unused_bytes || cleaning}
+        onClick={() => setConfirming(true)}>Clean up unused media</Button>
+    </div>
+    {online && usage && <p>{formatSize(usage.total_bytes)} used by imported media, previews and converted files.
+      {' '}{formatSize(usage.unused_bytes)} unused.{usage.failed > 0 && ' Some files could not be measured.'}</p>}
+    {busy && <p>Finish media work and save project changes before cleanup.</p>}
+    {message && <p role="status">{message}</p>}
+    {confirming && <Dialog title="Clean up unused media?" onClose={() => { if (!cleaning) setConfirming(false) }}>
+      <p className="dialog-description">Permanently remove all app copies, previews and conversions unused by saved projects,
+        including standalone imports and unused files from cancelled imports. Original files, models and provider settings
+        will be kept. This cannot be undone.</p>
+      <div className="dialog-actions">
+        <Button disabled={cleaning} onClick={() => setConfirming(false)}>Cancel</Button>
+        <Button disabled={cleaning || busy || !online} onClick={() => void clean()}>{cleaning ? 'Cleaning...' : 'Delete unused media'}</Button>
+      </div>
+    </Dialog>}
+  </section>
 }
