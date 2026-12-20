@@ -65,16 +65,18 @@ time ruler to seek. Use the playback toolbar to play, skip five seconds, change
 speed, expand the source video, or zoom around the playhead. Split at Playhead
 adds a boundary inside the current segment.
 
-Turn on **Select Ranges** and drag in the waveform to add one or more ranges.
-Overlapping or adjacent selections are combined. Add a range by time or edit
-its bounds in the selection controls. Selecting a row exposes its segment
-bounds. When you move a shared boundary, both neighboring segments update.
-Enter HH:MM:SS.mmm. Start must precede end and both must fit the recording.
+Drag on the waveform or choose **Select by time** to mark one or more ranges.
+Overlapping or touching selections combine. **Include Selected** and
+**Exclude Selected** change only the marked audio. Both preserve existing
+cuts and leave all other inclusion decisions alone. To start with no included
+audio on a fresh recording, exclude the initial segment first.
 
-**Keep Selected** includes the selected ranges and excludes everything outside
-them. **Exclude Selected** excludes those ranges and preserves the status of
-the rest of the recording. Restore individual segments, use Keep All, or undo
-and redo edits. The recording and prepared WAV stay intact.
+Click a segment row to seek to its start or click the waveform to seek within
+a segment. Edit shared boundaries with the upper handles or enter times as
+HH:MM:SS.mmm. Moving a boundary updates both neighbors. **Split by Duration**
+divides the selected included segment into whole-minute and second intervals
+and keeps any shorter final piece. Undo and redo treat the split as one edit.
+The recording and prepared WAV stay intact.
 
 Segments and selections belong to the current draft and media ID. Importing a
 replacement starts with one included segment on the new timeline. This state

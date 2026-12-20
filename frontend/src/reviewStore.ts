@@ -42,6 +42,9 @@ export function reviewStatus(entry: ReviewEntry | undefined) {
 export function createReviewStore(send: (request: TranscriptionRequest) => Promise<Transcript>) {
   let snapshot: { projects: Record<string, ProjectReview>; active?: Batch } = { projects: {} }
   const listeners = new Set<() => void>()
+  // Undo/redo returns the exact arrays kept by the segment draft. Keep completed
+  // work only as long as those edits remain reachable, never resume old jobs.
+  const history = new WeakMap<Segment[], ProjectReview['entries']>()
 
   function publish(next: typeof snapshot) {
     snapshot = next
@@ -65,15 +68,21 @@ export function createReviewStore(send: (request: TranscriptionRequest) => Promi
       return
     }
     if (current.segments === segments) return
+    history.set(current.segments, current.entries)
+    const restored = history.get(segments)
     const prior = new Map(current.segments.map((segment) => [segment.id, segment]))
     const entries: Record<string, ReviewEntry> = {}
     const overrides: ProjectReview['overrides'] = {}
     for (const segment of segments) {
       const previous = prior.get(segment.id)
       const entry = current.entries[segment.id]
+      const saved = restored?.[segment.id]
       if (current.overrides[segment.id]) overrides[segment.id] = current.overrides[segment.id]
       if (entry && previous?.startMs === segment.startMs && previous.endMs === segment.endMs) {
         entries[segment.id] = segment.included ? entry : { ...entry, job: undefined }
+      } else if (saved?.result?.projectId === projectId && saved.result.media_id === mediaId &&
+        saved.result.start_ms === segment.startMs && saved.result.end_ms === segment.endMs) {
+        entries[segment.id] = { ...saved, job: undefined }
       } else if (entry?.result || entry?.job || entry?.outdated) {
         entries[segment.id] = { outdated: true }
       }

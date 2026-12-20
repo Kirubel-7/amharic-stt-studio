@@ -237,6 +237,7 @@ export function App() {
                 : step.path === 'segment' ? <SegmentWorkspace
                   preparation={activePreparation}
                   saved={activeId ? segmentation[activeId] : undefined}
+                  initialSegments={activeId ? review.projects[activeId]?.segments : undefined}
                   onChange={(draft) => {
                     if (!activeId || reviewStore.getSnapshot().projects[activeId]?.mediaId !== draft.mediaId) return
                     reviewStore.setSource(activeId, draft.mediaId, draft.segments)

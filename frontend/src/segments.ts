@@ -33,6 +33,29 @@ export function normalizeRanges(ranges: TimeRange[], durationMs: number): TimeRa
   return combined
 }
 
+// Matches the project API's segment limit.
+export const maxSegments = 10000
+
+export function intervalMs(minutes: string, seconds: string): number {
+  if (!/^\d+$/.test(minutes) || !/^\d+$/.test(seconds) || Number(seconds) >= 60) return NaN
+  const ms = (Number(minutes) * 60 + Number(seconds)) * 1000
+  return Number.isSafeInteger(ms) && ms > 0 ? ms : NaN
+}
+
+export function splitByDuration(segments: Segment[], id: string, interval: number): Segment[] {
+  const index = segments.findIndex(segment => segment.id === id)
+  const selected = segments[index]
+  if (!selected?.included || !Number.isSafeInteger(interval) || interval <= 0) return segments
+  const count = Math.ceil((selected.endMs - selected.startMs) / interval)
+  if (count < 2 || segments.length + count - 1 > maxSegments) return segments
+  const pieces = Array.from({ length: count }, (_, i) => {
+    const startMs = selected.startMs + i * interval
+    return { ...selected, id: i === 0 ? selected.id : crypto.randomUUID(),
+      startMs, endMs: Math.min(startMs + interval, selected.endMs) }
+  })
+  return [...segments.slice(0, index), ...pieces, ...segments.slice(index + 1)]
+}
+
 export function splitAt(segments: Segment[], position: number): Segment[] {
   if (!Number.isInteger(position)) return segments
   const index = segments.findIndex((segment) => segment.startMs < position && position < segment.endMs)
@@ -63,16 +86,20 @@ export function adjustSegment(segments: Segment[], id: string, startMs: number, 
   })
 }
 
-export function applyRanges(segments: Segment[], ranges: TimeRange[], mode: 'keep' | 'exclude'): Segment[] {
+export function applyRanges(segments: Segment[], ranges: TimeRange[], mode: 'include' | 'keep' | 'exclude'): Segment[] {
   const normalized = normalizeRanges(ranges, segments.at(-1)?.endMs ?? 0)
   if (!normalized.length) return segments
+  const target = mode !== 'exclude'
   let first = 0
   return segments.flatMap((segment) => {
     while (first < normalized.length && normalized[first].endMs <= segment.startMs) first++
+    if (segment.included === target || first === normalized.length || normalized[first].startMs >= segment.endMs) {
+      return [segment]
+    }
     const pieces: Segment[] = []
     function add(startMs: number, endMs: number, inside: boolean) {
       if (startMs >= endMs) return
-      const included = mode === 'keep' ? inside : !inside && segment.included
+      const included = inside ? target : segment.included
       const last = pieces.at(-1)
       if (last?.included === included) last.endMs = endMs
       else pieces.push({ ...segment, startMs, endMs, included, id: pieces.length ? crypto.randomUUID() : segment.id })
@@ -91,6 +118,7 @@ export function applyRanges(segments: Segment[], ranges: TimeRange[], mode: 'kee
 }
 
 export function commitSegments(draft: SegmentDraft, segments: Segment[]): SegmentDraft {
+  if (segments.length > maxSegments || segments === draft.segments) return draft
   if (draft.segments.length === segments.length && draft.segments.every((before, i) => {
     const after = segments[i]
     return before.id === after.id && before.startMs === after.startMs
@@ -101,7 +129,9 @@ export function commitSegments(draft: SegmentDraft, segments: Segment[]): Segmen
 
 export function undoSegments(draft: SegmentDraft): SegmentDraft {
   const previous = draft.past.at(-1)
-  return previous ? { ...draft, segments: previous, past: draft.past.slice(0, -1), future: [draft.segments, ...draft.future] } : draft
+  if (!previous) return draft
+  const selectedId = previous.find(segment => segment.id === draft.selectedId)?.id
+  return { ...draft, selectedId, segments: previous, past: draft.past.slice(0, -1), future: [draft.segments, ...draft.future] }
 }
 
 export function redoSegments(draft: SegmentDraft): SegmentDraft {
