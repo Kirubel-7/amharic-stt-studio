@@ -38,6 +38,10 @@ async function request<T>(url: string, options?: RequestInit): Promise<T> {
   if (!response.ok) throw new Error(response.status === 409 ? 'This project was changed elsewhere. Your unsaved changes are still here.' : `Request failed (${response.status}).`)
   return response.json() as Promise<T>
 }
+type CleanupResult = { removed: string[]; failed: number }
+export const deleteProject = (id: string) => request<CleanupResult>(`/api/projects/${id}`, { method: 'DELETE' })
+export const storageUsage = () => request<{ total_bytes: number; unused_bytes: number; failed: number }>('/api/projects/storage/media')
+export const cleanupMedia = () => request<CleanupResult>('/api/projects/storage/media/cleanup', { method: 'POST' })
 export const listProjects = () => request<ProjectRecord[]>('/api/projects')
 export const getProject = (id: string) => request<ProjectRecord>(`/api/projects/${id}`)
 export const createProject = (title: string) => request<ProjectRecord>('/api/projects', {
@@ -65,6 +69,7 @@ export function createSaveQueue(send: (id: string, revision: number, content: Pr
     const sent = JSON.stringify(content)
     try {
       const result = await send(id, item.revision, content)
+      if (items.get(id) !== item) return
       item.revision = result.revision
       item.saved = sent
       item.running = false
@@ -80,6 +85,7 @@ export function createSaveQueue(send: (id: string, revision: number, content: Pr
     notify()
   }
   return {
+    remove(id: string) { items.delete(id); notify() },
     initialize(record: ProjectRecord) {
       const content = { title: record.title, media_id: record.media_id, default_provider: record.default_provider, segments: record.segments, document: record.document }
       items.set(record.id, { revision: record.revision, desired: content, saved: JSON.stringify(content), running: false, failed: false, conflict: false, state: 'Saved' })

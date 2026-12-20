@@ -11,7 +11,7 @@ from uuid import uuid4
 from docx import Document
 from fastapi.testclient import TestClient
 
-from app import projects
+from app import media, projects
 from app.documents import assemble
 from app.main import app
 
@@ -19,6 +19,8 @@ from app.main import app
 class ProjectTests(unittest.TestCase):
     def setUp(self):
         directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.root = directory / "media"
+        self.enterContext(patch.object(media, "MEDIA_ROOT", self.root))
         self.database = directory / "projects.sqlite3"
         self.enterContext(patch.object(projects, "DATABASE", self.database))
         self.enterContext(patch.object(projects, "metadata", return_value=SimpleNamespace(duration_seconds=10)))
@@ -28,6 +30,61 @@ class ProjectTests(unittest.TestCase):
         response = self.client.post("/projects", json={"title": title})
         self.assertEqual(response.status_code, 201, response.text)
         return response.json()
+
+    def managed_import(self):
+        identifier = uuid4()
+        folder = self.root / identifier.hex
+        folder.mkdir(parents=True)
+        (folder / "metadata.json").write_text(json.dumps({"id": str(identifier)}))
+        (folder / "source").write_bytes(b"recording")
+        (folder / "audio-speech.wav").write_bytes(b"converted")
+        return str(identifier), folder
+
+    def test_delete_only_removes_last_reference(self):
+        identifier, folder = self.managed_import()
+        _, unrelated = self.managed_import()
+        payload = {"title": "Shared", "media_id": identifier,
+                   "segments": [{"id": "a", "start_ms": 0, "end_ms": 1000, "included": True}]}
+        first, second = [self.client.post("/projects", json=payload).json()["id"] for _ in range(2)]
+        self.assertEqual(self.client.delete(f"/projects/{first}").json()["removed"], [])
+        self.assertEqual(self.client.get(f"/projects/{first}").status_code, 404)
+        self.assertEqual(self.client.delete(f"/projects/{first}").status_code, 404)
+        self.assertTrue((folder / "source").exists())
+        self.assertEqual(self.client.get(f"/projects/{second}").json()["segments"][0]["id"], "a")
+        self.assertEqual(self.client.delete(f"/projects/{second}").json()["removed"], [identifier])
+        self.assertFalse(folder.exists())
+        self.assertTrue(unrelated.exists())
+        self.assertEqual(self.client.get("/projects").json(), [])
+
+    def test_storage_totals_and_cleanup_are_scoped_to_managed_imports(self):
+        identifier, kept = self.managed_import()
+        orphan, unused = self.managed_import()
+        original = self.database.parent / "original.wav"
+        original.write_bytes(b"original")
+        staging = self.root / ".staging"
+        staging.mkdir()
+        (staging / "source").write_bytes(b"active")
+        unknown = self.root / uuid4().hex
+        unknown.mkdir()
+        (unknown / "source").write_bytes(b"unknown")
+        with projects.connect() as db:
+            db.execute("INSERT INTO inference_settings VALUES ('test', '{}')")
+        self.client.post("/projects", json={"title": "Keep", "media_id": identifier}).raise_for_status()
+        size = sum(f.stat().st_size for f in kept.iterdir())
+        url = "/projects/storage/media"
+        usage = self.client.get(url).json()
+        self.assertEqual(usage["total_bytes"], 2 * size)
+        self.assertEqual(usage["unused_bytes"], size)
+        self.assertEqual(self.client.post(url + "/cleanup").json()["removed"], [orphan])
+        self.assertFalse(unused.exists())
+        self.assertTrue(kept.exists())
+        self.assertEqual(original.read_bytes(), b"original")
+        self.assertTrue((unknown / "source").exists())
+        self.assertTrue((staging / "source").exists())
+        self.assertEqual(self.client.get(url).json()["total_bytes"], size)
+        self.assertEqual(self.client.post(url + "/cleanup").json()["removed"], [])
+        with projects.connect() as db:
+            self.assertEqual(db.execute("SELECT settings FROM inference_settings WHERE provider_id='test'").fetchone()[0], "{}")
 
     def test_create_update_reopen_and_isolation(self):
         first = self.create("One")
