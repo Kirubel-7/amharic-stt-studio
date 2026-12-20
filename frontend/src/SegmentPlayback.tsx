@@ -5,7 +5,7 @@ import type { Segment } from './segments'
 import { timestamp } from './segments'
 import { Button } from './ui'
 
-export function SegmentPlayback({ segment, video }: { segment: Segment; video: boolean }) {
+export function SegmentPlayback({ segment, video, filename }: { filename: string; segment: Segment; video: boolean }) {
   const player = useRef<HTMLMediaElement | null>(null)
   const [position, setPosition] = useState(segment.startMs)
   const [playing, setPlaying] = useState(false)
@@ -85,6 +85,8 @@ export function SegmentPlayback({ segment, video }: { segment: Segment; video: b
       }}>
         {[0.5, 0.75, 1, 1.25, 1.5, 2].map((value) => <option key={value} value={value}>{value}×</option>)}
       </select></label>
+      <a className="button" download={filename.replace(/[<>:"/\\|?*]/g, '_')}
+        href={`/api/media/${segment.mediaId}/segment.wav?start_ms=${startMs}&end_ms=${endMs}`}>Download Audio</a>
       {video && <Button onClick={() => setShowVideo(!showVideo)} aria-expanded={showVideo}>
         <Video size={16} /> Video
       </Button>}

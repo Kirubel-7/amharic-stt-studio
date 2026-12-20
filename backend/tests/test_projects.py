@@ -213,6 +213,9 @@ class ProjectTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()["segments"][0]["review_state"], "transcribed")
         payload["revision"] = 2
+        payload["segments"][0]["alternatives"] = {"gemini": {
+            "transcript": dict(result, provider="gemini", text="another", input_tokens=12),
+            "corrected_text": "edited", "review_state": "in_review", "highlights": [{"start": 1, "end": 3}]}}
         payload["segments"][0]["highlights"] = [{"start": 0, "end": 2}]
         payload["segments"][0].update(corrected_text="ሰላም", review_state="reviewed")
         self.assertEqual(self.client.put(f"/projects/{project['id']}", json=payload).status_code, 200)
@@ -220,6 +223,7 @@ class ProjectTests(unittest.TestCase):
             segment = reopened.get(f"/projects/{project['id']}").json()["segments"][0]
         self.assertEqual(segment["transcript"]["text"], "original")
         self.assertEqual(segment["corrected_text"], "ሰላም")
+        self.assertEqual(segment["alternatives"], payload["segments"][0]["alternatives"])
         self.assertEqual(segment["highlights"], [{"start": 0, "end": 2}])
         self.assertEqual(segment["review_state"], "reviewed")
         payload["revision"] = 3

@@ -148,3 +148,42 @@ test('preview filters on inclusion, review and transcript and keeps empty correc
   assert.equal(doc.sections[1].label, '00:00:01.000 – 00:00:02.000')
   assert.equal(preview(project, { ...options, inclusion: 'all' }).sections[2].text, 'ሰላም')
 })
+
+test('provider selection swaps independent reviews and exports only the active result', async () => {
+  const media = { id: 'media-1' }
+  let calls = 0
+  const store = createReviewStore(async request => ({
+    ...request, model: request.provider, text: request.provider, duration_seconds: 1,
+    processing_seconds: ++calls, input_tokens: null, output_tokens: null,
+  }))
+  const segments = createSegmentDraft(media.id, 1000).segments
+  const id = segments[0].id
+  const snapshot = () => projectContent('A', media, store.getSnapshot().projects.a, 'saarai').segments[0]
+  store.setSource('a', media.id, segments)
+  await store.start('a', [id])
+  store.edit('a', id, 'corrected')
+  store.highlight('a', id, 0, 3)
+  store.markReviewed('a', id)
+  const first = snapshot()
+  store.setDefault('a', 'hohe')
+  assert.equal(snapshot().transcript, null)
+  await store.start('a', [id])
+  assert.equal(snapshot().transcript.text, 'hohe')
+  assert.equal(snapshot().corrected_text, null)
+  assert.deepEqual(snapshot().highlights, [])
+  store.setOverride('a', id, 'saarai')
+  await store.start('a', [id])
+  assert.equal(calls, 2)
+  assert.deepEqual(snapshot().transcript, first.transcript)
+  assert.equal(snapshot().review_state, 'reviewed')
+  assert.equal(snapshot().corrected_text, 'corrected')
+  assert.deepEqual(snapshot().highlights, first.highlights)
+  assert.equal(snapshot().alternatives.hohe.transcript.processing_seconds, 2)
+  await store.start('a', [id], true)
+  assert.equal(snapshot().transcript.processing_seconds, 3)
+  store.setOverride('a', id, undefined)
+  assert.equal(snapshot().transcript.processing_seconds, 2)
+  store.setSource('a', media.id, [{ ...segments[0], endMs: 900 }])
+  assert.deepEqual(snapshot().alternatives, {})
+  assert.equal(snapshot().transcript, null)
+})

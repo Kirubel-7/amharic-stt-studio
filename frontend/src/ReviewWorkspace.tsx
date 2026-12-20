@@ -17,8 +17,8 @@ const statusLabels = {
   in_review: 'In review', reviewed: 'Reviewed',
 }
 
-export function ReviewWorkspace({ projectId, preparation, store, models }: {
-  projectId?: string; preparation?: Preparation; store: ReviewStore; models: Model[]
+export function ReviewWorkspace({ projectTitle, projectId, preparation, store, models }: {
+  projectTitle: string; projectId?: string; preparation?: Preparation; store: ReviewStore; models: Model[]
 }) {
   const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot)
   const project = projectId ? snapshot.projects[projectId] : undefined
@@ -34,12 +34,12 @@ export function ReviewWorkspace({ projectId, preparation, store, models }: {
       </section>
     </main>
   }
-  return <ReviewEditor key={`${projectId}/${media.id}`} store={store} projectId={projectId}
+  return <ReviewEditor projectTitle={projectTitle} key={`${projectId}/${media.id}`} store={store} projectId={projectId}
     snapshot={snapshot} video={media.playback_kind === 'video'} models={models} />
 }
 
-function ReviewEditor({ store, projectId, snapshot, video, models }: {
-  models: Model[]
+function ReviewEditor({ projectTitle, store, projectId, snapshot, video, models }: {
+  projectTitle: string; models: Model[]
   store: ReviewStore; projectId: string; snapshot: ReturnType<ReviewStore['getSnapshot']>; video: boolean
 }) {
   const [viewId, setViewId] = useState<string>()
@@ -130,17 +130,17 @@ function ReviewEditor({ store, projectId, snapshot, video, models }: {
         <section className="panel review-card review-providers" aria-label="Transcription provider">
           <div className="review-provider-field">
             <label className="field-label" htmlFor="project-provider">Project provider</label>
-            <select className="control" id="project-provider" value={project.defaultProvider}
+            <select className="control" disabled={busy} id="project-provider" value={project.defaultProvider}
               onChange={(event) => store.setDefault(projectId, event.target.value as Provider)}>
               {Object.entries(providerLabels).map(([value, label]) => <option value={value} key={value}>{label}</option>)}
             </select>
           </div>
           <div className="review-provider-field">
             <label className="field-label" htmlFor="segment-provider">Segment provider</label>
-            <select className="control" id="segment-provider" value={project.overrides[selected.id] ?? ''}
+            <select className="control" disabled={!!entry?.job} id="segment-provider" value={project.overrides[selected.id] ?? ''}
               onChange={(event) => store.setOverride(projectId, selected.id, (event.target.value || undefined) as Provider | undefined)}>
               <option value="">Use project provider</option>
-              {Object.entries(providerLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+              {Object.entries(providerLabels).map(([value, label]) => <option key={value} value={value}>{label}{entry?.alternatives?.[value as Provider] || entry?.result?.provider === value ? " (saved)" : ""}</option>)}
             </select>
           </div>
           <Button primary className="review-submit" disabled={busy} onClick={() => submit([selected.id])}>
@@ -150,7 +150,7 @@ function ReviewEditor({ store, projectId, snapshot, video, models }: {
         </section>
         {!busy && !entry?.error && notice && notice.model === model && notice.text &&
           <p role="status">{notice.text} <Link className="underline" to="/settings">Manage models</Link></p>}
-        <SegmentPlayback key={`${selected.id}/${selected.startMs}/${selected.endMs}`} segment={selected} video={video} />
+        <SegmentPlayback filename={`${projectTitle} - Segment ${selectedIndex + 1}.wav`} key={`${selected.id}/${selected.startMs}/${selected.endMs}`} segment={selected} video={video} />
         <section className="panel review-card" aria-labelledby="review-transcript">
           <div className="segment-toolbar">
             <h2 id="review-transcript">Segment {included.indexOf(selected) + 1} transcript</h2>
@@ -174,7 +174,7 @@ function ReviewEditor({ store, projectId, snapshot, video, models }: {
             </div>
             {showOriginal
               ? <div className="review-transcript" lang="am" dir="auto">{entry.result.text}</div>
-              : <TranscriptEditor key={selected.id} disabled={!!entry.job} marks={entry.highlights ?? []}
+              : <TranscriptEditor key={`${selected.id}/${provider}`} disabled={!!entry.job} marks={entry.highlights ?? []}
                 text={entry.correctedText ?? entry.result.text}
                 highlight={(start, end) => store.highlight(projectId, selected.id, start, end)}
                 remove={index => store.removeHighlight(projectId, selected.id, index)}
@@ -191,7 +191,7 @@ function ReviewEditor({ store, projectId, snapshot, video, models }: {
       </div>
     </div>}
     {confirm && <Dialog title="Replace existing transcripts?" onClose={() => setConfirm(undefined)}>
-      <p className="dialog-description">Successful requests will replace the existing transcripts and any human corrections. Failed requests keep the previous text and review state.</p>
+      <p className="dialog-description">Successful requests replace only the selected providers? transcripts, corrections and highlights. Failed requests keep the previous text and review state.</p>
       <div className="dialog-actions">
         <Button onClick={() => setConfirm(undefined)}>Cancel</Button>
         <Button primary onClick={() => { void store.start(projectId, confirm, true); setConfirm(undefined) }}>Confirm Re-transcription</Button>

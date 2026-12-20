@@ -109,9 +109,15 @@ export function App() {
         conversion: speech ? { media_id: media.id, output: 'speech', format: 'wav', size_bytes: 0 } : undefined } }))
       setSegmentation((previous) => ({ ...previous, [record.id]: { mediaId: media.id, segments, selections: [], past: [], future: [] } }))
       reviewStore.restore(record.id, { mediaId: media.id, segments, defaultProvider: record.default_provider,
-        overrides: Object.fromEntries(record.segments.filter((segment) => segment.provider).map((segment) => [segment.id, segment.provider!])),
-        entries: Object.fromEntries(record.segments.filter((segment) => segment.transcript).map((segment) =>
-          [segment.id, { result: { ...segment.transcript!, projectId: record.id },
+        overrides: Object.fromEntries(record.segments.map(segment => {
+          // Older projects could retain a successful result after switching providers.
+          const selected = segment.provider ?? record.default_provider
+          return [segment.id, segment.transcript && segment.transcript.provider !== selected
+            ? segment.transcript.provider : segment.provider ?? undefined]
+        })),
+        entries: Object.fromEntries(record.segments.filter(s => s.transcript || Object.keys(s.alternatives ?? {}).length).map((segment) =>
+          [segment.id, { alternatives: segment.alternatives,
+            result: segment.transcript ? { ...segment.transcript, projectId: record.id } : undefined,
             highlights: segment.highlights ?? [], correctedText: segment.corrected_text ?? null, reviewState: segment.review_state ?? 'transcribed' }])) })
     }
     saves.initialize(record)
@@ -244,7 +250,7 @@ export function App() {
                     setSegmentation((previous) => ({ ...previous, [activeId]: draft }))
                   }}
                 /> : step.path === 'review'
-                  ? <ReviewWorkspace projectId={activeId} preparation={activePreparation} store={reviewStore} models={models} />
+                  ? <ReviewWorkspace projectTitle={active?.title ?? "Project"} projectId={activeId} preparation={activePreparation} store={reviewStore} models={models} />
                   : activeId ? <ExportWorkspace key={activeId} id={activeId} saves={saves} /> : undefined}
             </Workspace>
           } />

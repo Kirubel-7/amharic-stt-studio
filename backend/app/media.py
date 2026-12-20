@@ -568,6 +568,42 @@ def convert_audio(media_id: UUID, output: Output) -> Conversion:
 
 
 @router.head("/{media_id}/download/{output}", include_in_schema=False)
+def segment_output():
+    # Request-scoped dependency keeps the file alive through streaming and
+    # removes it on completion, extraction failure or disconnect.
+    with staging_folder() as temporary:
+        yield Path(temporary) / "segment.wav"
+
+
+@router.get("/{media_id}/segment.wav")
+def download_segment(media_id: UUID, start_ms: int, end_ms: int,
+                     target: Annotated[Path, Depends(segment_output)]) -> FileResponse:
+    media = metadata(media_id)
+    if not 0 <= start_ms < end_ms <= math.floor(media.duration_seconds * 1000 + 0.5):
+        raise HTTPException(422, "Choose a segment inside the recording.")
+    audio = next((stream for stream in media.streams if stream.kind == "audio"), None)
+    if not audio or not audio.sample_rate:
+        raise HTTPException(422, "No usable source audio stream.")
+    source = media_folder(media_id) / "source"
+    rate = audio.sample_rate
+    start = (start_ms * rate + 500) // 1000
+    end = (end_ms * rate + 500) // 1000
+    with operation_slot():
+        stream = next(s for s in probe(source)["streams"] if s["index"] == audio.index)
+        bits = int(stream.get("bits_per_raw_sample") or stream.get("bits_per_sample") or 0)
+        if audio.codec in {"pcm_f32le", "pcm_f32be", "pcm_f64le", "pcm_f64be"}:
+            codec = audio.codec[:-2] + "le"
+        else:
+            codec = "pcm_s32le" if bits > 24 else "pcm_s24le" if bits > 16 else "pcm_s16le"
+        # Align delayed audio to the same timeline as speech preparation,
+        # retaining the original sample rate and channel layout.
+        filters = (f"aresample={rate}:async=1:first_pts=0,apad,"
+                   f"atrim=start_sample={start}:end_sample={end},asetpts=PTS-STARTPTS")
+        ffmpeg(source, ["-map", f"0:{audio.index}", "-vn", "-c:a", codec, "-af", filters],
+               target, "Could not export segment audio.")
+    return FileResponse(target, media_type="audio/wav")
+
+
 @router.get("/{media_id}/download/{output}")
 def download(media_id: UUID, output: Output) -> FileResponse:
     media = metadata(media_id)

@@ -106,19 +106,18 @@ test('keeps a previous result until a confirmed replacement succeeds and allows 
   let run = store.start('project-a', ['first'])
   requests[0].resolve(transcript(requests[0].request))
   await run
-  store.setOverride('project-a', 'first', 'gemini')
   await store.start('project-a', ['first'])
   assert.equal(requests.length, 1)
   assert.equal(project(store).entries.first.result.provider, 'saarai')
 
   run = store.start('project-a', ['first'], true)
-  requests[1].reject(new Error('Gemini quota or rate limit reached.'))
+  requests[1].reject(new Error('Provider quota or rate limit reached.'))
   await run
   assert.equal(reviewStatus(project(store).entries.first), 'failed')
   assert.match(project(store).entries.first.error, /quota/)
   assert.equal(project(store).entries.first.result.provider, 'saarai')
   store.setOverride('project-a', 'first', 'hohe')
-  run = store.start('project-a', ['first'], true)
+  run = store.start('project-a', ['first'])
   requests[2].resolve(transcript(requests[2].request, 'አዲስ'))
   await run
   assert.equal(project(store).entries.first.result.provider, 'hohe')

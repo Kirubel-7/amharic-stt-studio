@@ -48,24 +48,14 @@ class Highlight(StrictModel):
     end: Annotated[int, Field(strict=True, gt=0)]
 
 
-class Segment(StrictModel):
+class Review(StrictModel):
     highlights: list[Highlight] = Field(default_factory=list)
-    id: Identifier
-    start_ms: Milliseconds
-    end_ms: Milliseconds
-    included: bool
-    provider: Provider | None = None
     transcript: Transcript | None = None
     corrected_text: str | None = None
     review_state: Literal["transcribed", "in_review", "reviewed"] | None = None
 
     @model_validator(mode="after")
-    def check_segment(self):
-        if self.end_ms <= self.start_ms:
-            raise ValueError("end_ms must be greater than start_ms")
-        if self.transcript and (self.transcript.segment_id != self.id or
-                self.transcript.start_ms != self.start_ms or self.transcript.end_ms != self.end_ms):
-            raise ValueError("Transcript must match its segment and boundaries")
+    def check_review(self):
         if self.highlights:
             if not self.transcript:
                 raise ValueError("Highlights require a transcript")
@@ -85,6 +75,31 @@ class Segment(StrictModel):
         return self
 
 
+class Segment(Review):
+    id: Identifier
+    start_ms: Milliseconds
+    end_ms: Milliseconds
+    included: bool
+    provider: Provider | None = None
+    alternatives: dict[Provider, Review] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def check_segment(self):
+        if self.end_ms <= self.start_ms:
+            raise ValueError("end_ms must be greater than start_ms")
+        for provider, review in self.alternatives.items():
+            if not review.transcript or review.transcript.provider != provider:
+                raise ValueError("Saved transcript must match its provider")
+            if self.transcript and provider == self.transcript.provider:
+                raise ValueError("Duplicate provider result")
+        for review in [self, *self.alternatives.values()]:
+            result = review.transcript
+            if result and (result.segment_id != self.id or result.start_ms != self.start_ms
+                           or result.end_ms != self.end_ms):
+                raise ValueError("Transcript must match its segment and boundaries")
+        return self
+
+
 class ProjectContent(StrictModel):
     document: Settings | None = None
     title: Name
@@ -99,8 +114,9 @@ class ProjectContent(StrictModel):
         if len({s.id for s in self.segments}) != len(self.segments):
             raise ValueError("Segment IDs must be unique")
         for segment in self.segments:
-            if segment.transcript and segment.transcript.media_id != self.media_id:
-                raise ValueError("Transcript media must match project media")
+            for review in [segment, *segment.alternatives.values()]:
+                if review.transcript and review.transcript.media_id != self.media_id:
+                    raise ValueError("Transcript media must match project media")
         for left, right in zip(self.segments, self.segments[1:]):
             if left.end_ms > right.start_ms:
                 raise ValueError("Segments must be ordered and non-overlapping")
