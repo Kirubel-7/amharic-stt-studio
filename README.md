@@ -41,7 +41,8 @@ to stop both services.
 ## Alpha limitations
 
 Projects and reviewed transcripts are saved locally. Preview and download
-TXT, Markdown or DOCX in Export. Imports are limited to 1 GiB and four hours. Keep both servers on
+TXT, Markdown or DOCX in Export. Local uploads allow up to 5 GiB and YouTube imports up to 1 GiB.
+Both have a four-hour limit. Keep both servers on
 loopback for private testing.
 
 [Setup, keys and SSH access](docs/SETUP.md) · [Architecture and workflow](docs/ARCHITECTURE.md) · [Backend API](docs/API.md)
