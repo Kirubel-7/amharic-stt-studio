@@ -17,10 +17,10 @@ const rangeStyle = (range: TimeRange, duration: number): CSSProperties => ({
 
 export function Waveform({
   duration, position, peaks, segments, selections, selectedId, selectionIndex,
-  zoom, selecting, seek, addRange, updateRange, updateSegment,
+  zoom, seek, addRange, updateRange, updateSegment,
 }: {
   duration: number; position: number; peaks?: Peaks; segments: Segment[]; selections: TimeRange[]
-  selectedId?: string; selectionIndex: number; zoom: number; selecting: boolean
+  selectedId?: string; selectionIndex: number; zoom: number
   seek: (ms: number) => void; addRange: (range: TimeRange) => void
   updateRange: (index: number, range: TimeRange) => void
   updateSegment: (id: string, range: TimeRange) => void
@@ -29,6 +29,7 @@ export function Waveform({
   const track = useRef<HTMLDivElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
   const drag = useRef<Drag | null>(null)
+  const originX = useRef(0)
   const [preview, setPreview] = useState<{ drag: Drag; ms: number }>()
   const [width, setWidth] = useState(1)
   const [offset, setOffset] = useState(0)
@@ -96,6 +97,7 @@ export function Waveform({
     event.stopPropagation()
     track.current?.focus({ preventScroll: true })
     track.current?.setPointerCapture(event.pointerId)
+    originX.current = event.clientX
     drag.current = operation
     setPreview({ drag: operation, ms: pointerTime(event) })
   }
@@ -128,7 +130,7 @@ export function Waveform({
   const selected = visualSegments.find(({ id }) => id === selectedId)
   const chosenRange = visualSelections[selectionIndex]
   return <div ref={viewport} className="wave-viewport" onScroll={(event) => setOffset(event.currentTarget.scrollLeft)}>
-    <div ref={track} className={`wave-track ${selecting ? 'wave-selecting' : ''}`} style={{ width: trackWidth }}
+    <div ref={track} className="wave-track" style={{ width: trackWidth }}
       tabIndex={0} role="group" aria-label="Waveform timeline"
       onKeyDown={(event) => {
         if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
@@ -137,26 +139,32 @@ export function Waveform({
         }
       }}
       onPointerDown={(event) => {
-        if (event.button !== 0) return
+        if (!event.isPrimary || event.button !== 0) return
         const boundary = (event.target as HTMLElement).dataset
         const edge = boundary.edge === 'startMs' ? 'startMs' : 'endMs'
         if (boundary.boundary === 'segment' && selected) {
           begin(event, { kind: 'segment', id: selected.id, edge })
         } else if (boundary.boundary === 'selection' && chosenRange) {
           begin(event, { kind: 'selection', index: selectionIndex, edge })
-        } else if (selecting && event.clientY - event.currentTarget.getBoundingClientRect().top >= 30) {
+        } else if (event.clientY - event.currentTarget.getBoundingClientRect().top >= 30) {
           begin(event, { kind: 'new', anchor: pointerTime(event) })
         } else seek(pointerTime(event))
       }}
       onPointerMove={(event) => {
-        if (drag.current) setPreview({ drag: drag.current, ms: pointerTime(event) })
+        if (event.isPrimary && drag.current) setPreview({ drag: drag.current, ms: pointerTime(event) })
       }}
       onPointerUp={(event) => {
+        if (!event.isPrimary) return
         const operation = drag.current
         drag.current = null
         setPreview(undefined)
         if (!operation) return
         const ms = pointerTime(event)
+        // A click anywhere in a handle's hit area must not shift a boundary.
+        if (Math.abs(event.clientX - originX.current) < 3) {
+          if (operation.kind === 'new') seek(ms)
+          return
+        }
         const range = rangeAt(operation, ms)
         if (!range) return
         if (operation.kind === 'new') {

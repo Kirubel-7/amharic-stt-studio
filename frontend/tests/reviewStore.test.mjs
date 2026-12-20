@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { applyRanges, splitByDuration } from '../src/segments.ts'
 import { createReviewStore, reviewStatus } from '../src/reviewStore.ts'
 
 const source = (mediaId = 'media-a') => [
@@ -19,6 +20,29 @@ function fixture() {
   store.setSource('project-a', 'media-a', source())
   return { store, requests }
 }
+
+test('inclusion keeps corrections and duration split invalidates only changed audio until undo', async () => {
+  const store = createReviewStore(async request => transcript(request))
+  const segments = source()
+  store.setSource('project-a', 'media-a', segments)
+  await store.start('project-a', ['first', 'second'])
+  store.edit('project-a', 'first', 'first correction')
+  store.edit('project-a', 'second', 'second correction')
+  const excluded = applyRanges(segments, [{ startMs: 1000, endMs: 2000 }], 'exclude')
+  store.setSource('project-a', 'media-a', excluded)
+  assert.equal(project(store).entries.second.correctedText, 'second correction')
+  const split = splitByDuration(excluded, 'first', 400)
+  store.setSource('project-a', 'media-a', split)
+  assert.equal(project(store).entries.first.outdated, true)
+  assert.equal(project(store).entries.first.result, undefined)
+  assert.equal(project(store).entries[split[1].id], undefined)
+  assert.equal(project(store).entries.second.correctedText, 'second correction')
+  store.setSource('project-a', 'media-a', excluded)
+  assert.equal(project(store).entries.first.correctedText, 'first correction')
+  store.setSource('project-a', 'media-a', split)
+  assert.equal(project(store).entries.first.result, undefined)
+  assert.equal(project(store).entries.second.correctedText, 'second correction')
+})
 
 test('corrections, review and restoration retain the original and survive failed replacement', async () => {
   const { store, requests } = fixture()
@@ -154,4 +178,23 @@ test('preserves a valid result on exclusion and restore, and isolates media and 
   await second
   assert.deepEqual(project(store).entries, {})
   assert.equal(project(store).lastBatch, undefined)
+})
+
+test('markers follow edits, resolve independently and leave machine text intact', async () => {
+  const store = createReviewStore(async request => transcript(request, 'one two two'))
+  store.setSource('project-a', 'media-a', source())
+  await store.start('project-a', ['first'])
+  const entry = () => project(store).entries.first
+  const args = ['project-a', 'first']
+  store.highlight(...args, 8, 11)
+  store.highlight(...args, 4, 6)
+  store.highlight(...args, 5, 7)
+  assert.deepEqual(entry().highlights, [{ start: 4, end: 7 }, { start: 8, end: 11 }])
+  store.edit(...args, 'one two two two', 8)
+  assert.deepEqual(entry().highlights, [{ start: 8, end: 11 }, { start: 12, end: 15 }])
+  store.edit(...args, 'one two ten two', 11)
+  assert.deepEqual(entry().highlights, [{ start: 12, end: 15 }])
+  store.removeHighlight(...args, 0)
+  assert.deepEqual(entry().highlights, [])
+  assert.equal(entry().result.text, 'one two two')
 })

@@ -3,22 +3,22 @@ import { TimestampInput } from './TimestampInput'
 import type { FormEvent } from 'react'
 import { Link } from 'react-router'
 import {
-  AudioLines, Check, ChevronDown, FastForward, MousePointer2, Pause, Play, Redo2,
+  AudioLines, Check, ChevronDown, FastForward, Pause, Play, Redo2,
   Rewind, ScanLine, Scissors, Undo2, Video, X, ZoomIn, ZoomOut,
 } from 'lucide-react'
 import { formatDuration, playbackUrl } from './media'
 import type { Preparation } from './media'
 import {
   adjustSegment, applyRanges, commitSegments, createSegmentDraft, normalizeRanges,
-  parseTimestamp, redoSegments, splitAt, timestamp, timestampRangeError, undoSegments, validRange,
+  intervalMs, maxSegments, parseTimestamp, redoSegments, splitAt, splitByDuration, timestamp, timestampRangeError, undoSegments, validRange,
 } from './segments'
-import type { SegmentDraft, TimeRange } from './segments'
+import type { Segment, SegmentDraft, TimeRange } from './segments'
 import { Badge, Button, Dialog, EmptyState, Progress } from './ui'
 import { Waveform } from './Waveform'
 import type { Peaks } from './Waveform'
 
-export function SegmentWorkspace({ preparation, saved, onChange }: {
-  preparation?: Preparation; saved?: SegmentDraft; onChange: (draft: SegmentDraft) => void
+export function SegmentWorkspace({ preparation, saved, initialSegments, onChange }: {
+  preparation?: Preparation; saved?: SegmentDraft; initialSegments?: Segment[]; onChange: (draft: SegmentDraft) => void
 }) {
   const media = preparation?.media
   if (!media || preparation.conversion?.output !== 'speech') {
@@ -32,8 +32,11 @@ export function SegmentWorkspace({ preparation, saved, onChange }: {
   }
   const duration = Math.max(1, Math.round(media.duration_seconds * 1000))
   const matching = saved?.mediaId === media.id ? saved : undefined
+  const draft = matching ?? (initialSegments?.[0]?.mediaId === media.id
+    ? { mediaId: media.id, segments: initialSegments, selections: [], past: [], future: [] }
+    : createSegmentDraft(media.id, duration))
   return <SegmentEditor key={media.id} duration={duration}
-    draft={matching ?? createSegmentDraft(media.id, duration)} onChange={onChange}
+    draft={draft} onChange={onChange}
     replaced={!!saved && !matching} isVideo={media.playback_kind === 'video'} />
 }
 
@@ -47,10 +50,9 @@ function SegmentEditor({ draft, duration, isVideo, replaced, onChange }: {
   const [videoOpen, setVideoOpen] = useState(false)
   const [zoom, setZoom] = useState(1)
   const [speed, setSpeed] = useState(1)
-  const [selecting, setSelecting] = useState(false)
   const [selectionIndex, setSelectionIndex] = useState(0)
   const [addByTime, setAddByTime] = useState(false)
-  const [confirmKeep, setConfirmKeep] = useState(false)
+  const [durationOpen, setDurationOpen] = useState(false)
   const [message, setMessage] = useState('')
   const [playbackError, setPlaybackError] = useState('')
   const [peakResult, setPeakResult] = useState<{ peaks?: Peaks; error?: string }>()
@@ -58,7 +60,8 @@ function SegmentEditor({ draft, duration, isVideo, replaced, onChange }: {
   const { mediaId, segments, selections } = draft
   const included = segments.filter((segment) => segment.included)
   const includedMs = included.reduce((sum, segment) => sum + segment.endMs - segment.startMs, 0)
-  const selected = segments.find(({ id }) => id === draft.selectedId)
+  const selectedIndex = segments.length === 1 ? 0 : segments.findIndex(({ id }) => id === draft.selectedId)
+  const selected = segments[selectedIndex]
   const currentRangeIndex = Math.min(selectionIndex, selections.length - 1)
   const chosenRange = selections[currentRangeIndex]
   const canSplit = segments.some((segment) => segment.startMs < position && position < segment.endMs)
@@ -142,9 +145,13 @@ function SegmentEditor({ draft, duration, isVideo, replaced, onChange }: {
     onChange(commitSegments(draft, next))
   }
 
-  function markSelections(mode: 'keep' | 'exclude') {
-    onChange({ ...commitSegments(draft, applyRanges(segments, selections, mode)), selections: [] })
-    setConfirmKeep(false)
+  function markSelections(mode: 'include' | 'exclude') {
+    const next = applyRanges(segments, selections, mode)
+    if (next.length > maxSegments) {
+      setMessage('This edit would exceed the 10,000 segment limit. Select fewer ranges.')
+      return
+    }
+    onChange({ ...commitSegments(draft, next), selections: [] })
     setMessage('')
   }
 
@@ -157,7 +164,7 @@ function SegmentEditor({ draft, duration, isVideo, replaced, onChange }: {
 
   return <main id="main" tabIndex={-1} className="content segment-content">
     <div className="page-heading segment-heading">
-      <div><h1>Segment Audio</h1><p>Split at the playhead or select ranges to keep or exclude.</p></div>
+      <div><h1>Segment Audio</h1><p>Click to seek. Drag to select audio, then choose Include or Exclude.</p></div>
     </div>
     {replaced && <p className="panel prepare-notice" role="status">This project has a new recording. Its timeline starts with one included segment.</p>}
     <section className="panel segment-panel" aria-label="Playback">
@@ -186,7 +193,7 @@ function SegmentEditor({ draft, duration, isVideo, replaced, onChange }: {
             <Button aria-label="Fit to recording" disabled={zoom === 1} onClick={() => setZoom(1)}><ScanLine size={15} /></Button>
             <Button aria-label="Zoom in" disabled={zoom >= maxZoom} onClick={() => setZoom(Math.min(maxZoom, zoom * 2))}><ZoomIn size={15} /></Button>
           </div>
-          <Button disabled={!canSplit} onClick={() => onChange(commitSegments(draft, splitAt(segments, position)))}>
+          <Button disabled={!canSplit || segments.length >= maxSegments} onClick={() => onChange(commitSegments(draft, splitAt(segments, position)))}>
             <Scissors size={15} /> Split at Playhead
           </Button>
           <Button aria-label="Undo segmentation" disabled={!draft.past.length} onClick={() => { setMessage(''); onChange(undoSegments(draft)) }}><Undo2 size={15} /></Button>
@@ -207,42 +214,45 @@ function SegmentEditor({ draft, duration, isVideo, replaced, onChange }: {
           <span><i className="legend-selection" /> Selected range</span>
         </div>
         <div className="segment-controls">
-          {selecting && <Button onClick={() => setAddByTime(!addByTime)}>Add by time</Button>}
-          <Button aria-pressed={selecting} primary={selecting} onClick={() => {
-            setSelecting(!selecting)
-            if (selecting) setAddByTime(false)
-          }}><MousePointer2 size={15} /> Select Ranges</Button>
+          <Button aria-expanded={addByTime} onClick={() => setAddByTime(!addByTime)}>
+            {addByTime ? 'Cancel range' : 'Select by time'}
+          </Button>
         </div>
       </div>
-      {selecting && <p className="segment-hint">Drag across the waveform to add a range. Drag again to add another; overlapping ranges are combined.</p>}
-      {addByTime && <RangeFields duration={duration} label="New range" range={{ startMs: position, endMs: Math.min(position + 5000, duration) }} save={addRange} />}
+      <p className="segment-hint">Drag again to add a range. Touching or overlapping ranges combine. Selecting alone leaves segments unchanged.</p>
+      {addByTime && <RangeFields duration={duration} label="New range" range={{ startMs: position === duration ? Math.max(0, duration - 5000) : position, endMs: Math.min(position + 5000, duration) }} save={addRange} />}
       {!peakResult && <div className="segment-wave-status" role="status"><AudioLines size={15} /> Loading waveform <Progress label="Loading waveform" /></div>}
       {peakResult?.error && <div className="segment-wave-status"><span role="alert">{peakResult.error}</span>
         <Button onClick={() => { setPeakResult(undefined); setPeakAttempt((count) => count + 1) }}>Retry waveform</Button>
       </div>}
       <Waveform duration={duration} position={position} peaks={peakResult?.peaks} segments={segments} selections={selections}
-        selectedId={draft.selectedId} selectionIndex={currentRangeIndex} zoom={zoom} selecting={selecting}
-        seek={seek} addRange={addRange} updateRange={editRange} updateSegment={editSegment} />
+        selectedId={selected?.id} selectionIndex={currentRangeIndex} zoom={zoom}
+        seek={(ms) => {
+          seek(ms)
+          const target = segments.find(segment => segment.startMs <= ms && ms < segment.endMs)
+          if (target && target.id !== selected?.id) onChange({ ...draft, selectedId: target.id })
+        }} addRange={addRange} updateRange={editRange} updateSegment={editSegment} />
       {message && <p role="alert" className="prepare-error">{message}</p>}
       {!!selections.length && <div className="selection-panel">
         <div className="segment-toolbar">
           <strong>{selections.length} {selections.length === 1 ? 'range' : 'ranges'} selected · {formatDuration(selections.reduce((total, range) => total + range.endMs - range.startMs, 0) / 1000)}</strong>
           <div className="segment-controls">
-            <Button primary onClick={() => setConfirmKeep(true)}><Check size={15} /> Keep Selected</Button>
-            <Button onClick={() => markSelections('exclude')}>Exclude Selected</Button>
+            <Button primary disabled={included.length === segments.length} onClick={() => markSelections('include')}><Check size={15} /> Include Selected</Button>
+            <Button disabled={!included.length} onClick={() => markSelections('exclude')}>Exclude Selected</Button>
             <Button onClick={() => { setMessage(''); onChange({ ...draft, selections: [] }) }}>Clear Selections</Button>
           </div>
         </div>
+        {segments.length === 1 && included.length === 1 && <p className="segment-hint">All audio is already included. To keep only these ranges, exclude the full recording in the segment list first.</p>}
         <div className="segment-controls">
-          <label>Range <select aria-label="Selected range" value={currentRangeIndex} onChange={(event) => setSelectionIndex(Number(event.target.value))}>
+          {selections.length > 1 && <label>Range <select aria-label="Selected range" value={currentRangeIndex} onChange={(event) => setSelectionIndex(Number(event.target.value))}>
             {selections.map((_, index) => <option key={index} value={index}>Range {index + 1}</option>)}
-          </select></label>
+          </select></label>}
           {chosenRange && <RangeFields duration={duration} key={`${chosenRange.startMs}-${chosenRange.endMs}`} label="Selection"
             range={chosenRange} save={(range) => editRange(currentRangeIndex, range)} />}
-          <Button aria-label="Remove selected range" onClick={() => {
+          {selections.length > 1 && <Button aria-label="Remove selected range" onClick={() => {
             setMessage('')
             onChange({ ...draft, selections: selections.filter((_, index) => index !== currentRangeIndex) })
-          }}><X size={15} /> Remove Range</Button>
+          }}><X size={15} /> Remove Range</Button>}
         </div>
       </div>}
     </section>
@@ -251,11 +261,23 @@ function SegmentEditor({ draft, duration, isVideo, replaced, onChange }: {
       <div className="segment-toolbar list-heading">
         <div><h2 id="segments-title">Segments</h2>
           <p>{included.length} included · {segments.length - included.length} excluded · {formatDuration(includedMs / 1000)} included</p></div>
-        {included.length !== segments.length && <Button onClick={() => onChange(commitSegments(draft,
-          segments.map((segment) => segment.included ? segment : { ...segment, included: true })))}>
-          Keep All
-        </Button>}
+        <div className="segment-controls">
+          {included.length !== segments.length && <Button onClick={() => onChange(commitSegments(draft,
+            segments.map(segment => segment.included ? segment : { ...segment, included: true })))}>
+            Include All
+          </Button>}
+          <Button disabled={!selected?.included} onClick={() => setDurationOpen(true)}>
+            <Scissors size={15} /> Split by Duration
+          </Button>
+        </div>
       </div>
+      {selected ? <div className="segment-editor-row">
+        <strong className="text-sm">Segment {selectedIndex + 1}</strong>
+        {segments.length > 1 && <RangeFields duration={duration} key={`${selected.id}-${selected.startMs}-${selected.endMs}`} label="Segment"
+          range={selected} lockStart={selected.startMs === 0} lockEnd={selected.endMs === duration}
+          save={(range) => editSegment(selected.id, range)} />}
+        <span className="segment-hint">{selected.included ? 'Split by Duration affects this segment only.' : 'Include this segment to split it by duration.'}</span>
+      </div> : <p className="segment-hint p-3">Select a segment below to edit its boundaries or split it by duration.</p>}
       <ul>
         {segments.map((segment, index) => <li key={segment.id} className={`segment-row ${segment.id === selected?.id ? 'segment-row-active' : ''}`}>
           <button type="button" className="segment-row-select" aria-pressed={segment.id === selected?.id}
@@ -264,29 +286,51 @@ function SegmentEditor({ draft, duration, isVideo, replaced, onChange }: {
             <span className="segment-time">{timestamp(segment.startMs)} – {timestamp(segment.endMs)}</span>
             <Badge tone={segment.included ? 'success' : 'neutral'}>{segment.included ? 'Included' : 'Excluded'}</Badge>
           </button>
-          {!segment.included && <Button aria-label={`Restore segment ${index + 1}`} onClick={() => onChange(commitSegments(draft,
-            segments.map((entry) => entry.id === segment.id ? { ...entry, included: true } : entry)))}>
-            Restore
-          </Button>}
+          <Button aria-label={`${segment.included ? 'Exclude' : 'Include'} segment ${index + 1}`}
+            onClick={() => onChange(commitSegments(draft, segments.map(entry =>
+              entry.id === segment.id ? { ...entry, included: !entry.included } : entry)))}>
+            {segment.included ? 'Exclude' : 'Include'}
+          </Button>
         </li>)}
       </ul>
-      {selected && <div className="segment-editor-row">
-        <RangeFields duration={duration} key={`${selected.id}-${selected.startMs}-${selected.endMs}`} label="Segment"
-          range={selected} lockStart={selected.startMs === 0} lockEnd={selected.endMs === duration}
-          save={(range) => editSegment(selected.id, range)} />
-        {selected.included && <Button onClick={() => onChange(commitSegments(draft,
-          segments.map((entry) => entry.id === selected.id ? { ...entry, included: false } : entry)))}>
-          Exclude Segment
-        </Button>}
-      </div>}
     </section>
 
-    {confirmKeep && <Dialog title="Keep selected ranges?" onClose={() => setConfirmKeep(false)}>
-      <p className="dialog-description">Selected ranges become included. Everything outside them becomes excluded, including currently included audio. You can restore those ranges or undo this change.</p>
-      <div className="dialog-actions"><Button onClick={() => setConfirmKeep(false)}>Cancel</Button>
-        <Button primary onClick={() => markSelections('keep')}>Keep Selected</Button></div>
-    </Dialog>}
+    {durationOpen && selected?.included && <DurationDialog number={selectedIndex + 1}
+      length={selected.endMs - selected.startMs} count={segments.length}
+      close={() => setDurationOpen(false)} split={interval => {
+        const next = splitByDuration(segments, selected.id, interval)
+        onChange({ ...commitSegments(draft, next), selectedId: selected.id })
+        setDurationOpen(false)
+        setMessage('')
+      }} />}
   </main>
+}
+
+function DurationDialog({ number, length, count, close, split }: {
+  number: number; length: number; count: number; close: () => void; split: (interval: number) => void
+}) {
+  const [minutes, setMinutes] = useState('1')
+  const [seconds, setSeconds] = useState('0')
+  const interval = intervalMs(minutes, seconds)
+  const pieces = Math.ceil(length / interval)
+  const remainder = length % interval
+  const error = !interval ? 'Enter whole minutes and 0 to 59 seconds. The total must be positive.'
+    : pieces < 2 ? 'Choose an interval shorter than this segment.'
+    : count + pieces - 1 > maxSegments ? 'Choose a longer interval to stay within 10,000 segments.' : ''
+  return <Dialog title="Split by Duration" onClose={close}>
+    <form onSubmit={event => { event.preventDefault(); if (!error) split(interval) }}>
+      <p className="dialog-description">Segment {number} lasts {timestamp(length)}. Only this segment will be split.</p>
+      <div className="time-fields">
+        <label>Minutes<input autoFocus required className="control" type="number" min="0" step="1"
+          value={minutes} onChange={event => setMinutes(event.target.value)} /></label>
+        <label>Seconds<input required className="control" type="number" min="0" max="59" step="1"
+          value={seconds} onChange={event => setSeconds(event.target.value)} /></label>
+      </div>
+      <p className="dialog-description" role="status">{error || `Creates ${pieces} segments.${remainder ? ` Final segment: ${timestamp(remainder)}.` : ''}`}</p>
+      <div className="dialog-actions"><Button onClick={close}>Cancel</Button>
+        <Button primary type="submit" disabled={!!error}>Split segment</Button></div>
+    </form>
+  </Dialog>
 }
 
 function RangeFields({ duration, label, range, save, lockStart, lockEnd }: {
@@ -313,7 +357,7 @@ function RangeFields({ duration, label, range, save, lockStart, lockEnd }: {
     <label>End <TimestampInput label={`${label} end`} disabled={lockEnd} value={end}
       errorId={visibleError && !startError ? errorId : undefined}
       onEdit={(value, error) => { setEnd(value); setEndError(error) }} /></label>
-    <Button type="submit" disabled={!!lockStart && !!lockEnd}>{label === 'New range' ? 'Add Range' : 'Apply Bounds'}</Button>
+    <Button type="submit" disabled={!!lockStart && !!lockEnd}>{label === 'New range' ? 'Select Range' : label === 'Selection' ? 'Update Selection' : 'Apply Boundaries'}</Button>
     {visibleError && <p id={errorId} role="alert" className="prepare-error basis-full">{error}</p>}
   </form>
 }
