@@ -17,7 +17,9 @@ class Settings(BaseModel):
     author: str = Field(default="", max_length=200)
     inclusion: Literal["reviewed", "all"] = "reviewed"
     timestamps: StrictBool = False
-    format: Literal["txt", "md", "docx"] = "txt"
+    format: Literal["txt", "md", "docx", "pdf"] = "txt"
+    pdf_font_size: int = Field(default=12, ge=10, le=18, exclude_if=lambda value: value == 12)
+    pdf_line_spacing: float = Field(default=1.5, ge=1.25, le=2, exclude_if=lambda value: value == 1.5)
 
 
 @dataclass
@@ -96,16 +98,23 @@ def download(project):
     if not doc.sections:
         raise HTTPException(422, "No transcripts match these settings.")
     fmt = project["document"]["format"]
-    mime = {"txt": "text/plain", "md": "text/markdown",
+    mime = {"pdf": "application/pdf", "txt": "text/plain", "md": "text/markdown",
             "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document"}[fmt]
     name = re.sub(r'[^\w -]', "_", doc.title)[:60].strip() or "Transcript"
     if re.fullmatch(r"(?i:con|prn|aux|nul|com\d|lpt\d)", name):
         name = "_" + name
+    headers = {}
     try:
-        data = word(doc) if fmt == "docx" else plain(doc, fmt == "md")
+        if fmt == "pdf":
+            from .pdf import render_pdf
+            data, skipped = render_pdf(doc, Settings.model_validate(project["document"]))
+            headers["X-PDF-Skipped-Characters"] = str(skipped)
+        else:
+            data = word(doc) if fmt == "docx" else plain(doc, fmt == "md")
     except ValueError as exc:
         raise HTTPException(422, "Remove unsupported control characters before exporting.") from exc
     return Response(data, media_type=mime, headers={
+        **headers,
         "Content-Disposition": f"attachment; filename*=UTF-8''{quote(name)}.{fmt}",
         "Cache-Control": "no-store",
     })

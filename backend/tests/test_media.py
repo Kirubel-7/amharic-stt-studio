@@ -322,7 +322,9 @@ class MediaIntegrationTests(unittest.TestCase):
         self.assertEqual(preview.headers["content-type"], "video/mp4")
         self.assertEqual(self.client.get(f"{url}/waveform").status_code, 409)
 
+        self.assertEqual(self.client.head(f"{url}/download/speech").status_code, 404)
         result = self.client.post(f"{url}/convert/speech")
+        self.assertEqual(self.client.head(f"{url}/download/speech").status_code, 200)
         self.assertEqual(result.status_code, 200, result.text)
         prepared = self.client.get(f"{url}/download/speech")
         with wave.open(io.BytesIO(prepared.content)) as audio:

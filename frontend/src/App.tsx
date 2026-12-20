@@ -3,7 +3,7 @@ import type { FormEvent, ReactNode } from 'react'
 import { Link, NavLink, Navigate, Route, Routes, useNavigate } from 'react-router'
 import {
   ArrowDownToLine, ArrowRight, AudioLines, ChevronRight, FileAudio,
-  FolderOpen, ListChecks, Plus, RefreshCw, Scissors, Search, Server,
+  FolderOpen, ListChecks, Pencil, Plus, RefreshCw, Scissors, Search, Server,
 } from 'lucide-react'
 import { healthLabel, useBackendHealth } from './health'
 import type { Health } from './health'
@@ -20,10 +20,10 @@ import { transcribe } from './transcription'
 import { discover, type Model } from './providers'
 import { ModelSettings } from './ModelSettings'
 import { Badge, Button, Dialog, EmptyState, Input, Progress } from './ui'
-import { cleanupMedia, deleteProject, storageUsage, createProject as createRemoteProject, createSaveQueue, getMedia, getProject, hasSpeech, listProjects, projectContent, saveProject } from './projects'
+import { cleanupMedia, deleteProject, storageUsage, createProject as createRemoteProject, createSaveQueue, getMedia, getProject, hasSpeech, listProjects, projectContent, projectProgress, saveProject } from './projects'
 import type { ProjectRecord } from './projects'
 
-type Project = { id: string; title: string; createdAt: Date }
+type Project = { id: string; title: string; createdAt: Date; progress: ReturnType<typeof projectProgress> }
 
 const steps = [
   { path: 'prepare', label: 'Prepare', title: 'Prepare Media', icon: FileAudio },
@@ -77,7 +77,7 @@ export function App() {
     void listProjects().then((records) => setProjects((previous) => [
       ...previous,
       ...records.filter((record) => !previous.some((item) => item.id === record.id)).map((record) => ({
-        id: record.id, title: record.title, createdAt: new Date(record.created_at),
+        id: record.id, title: record.title, createdAt: new Date(record.created_at), progress: projectProgress(record),
       })),
     ])).catch(() => setProjectError('Could not load projects. Check the backend connection.'))
   }, [])
@@ -183,10 +183,21 @@ export function App() {
     } catch { setProjectError('Could not open this project or its media. Check the backend connection.') }
   }
 
+  async function renameProject(id: string, title: string) {
+    // Unopened projects need their saved content, but no media or model loading.
+    if (!saves.content(id)) {
+      const record = await getProject(id)
+      if (!saves.content(id)) saves.initialize(record)
+    }
+    const content = saves.content(id)!
+    saves.update(id, { ...content, title })
+    setProjects(previous => previous.map(project => project.id === id ? { ...project, title } : project))
+  }
+
   async function createProject(title: string) {
     try {
       const record = await createRemoteProject(title)
-      const project = { id: record.id, title: record.title, createdAt: new Date(record.created_at) }
+      const project = { id: record.id, title: record.title, createdAt: new Date(record.created_at), progress: projectProgress(record) }
       await restore(record)
       setProjects((previous) => [project, ...previous])
       setProjectError('')
@@ -233,7 +244,7 @@ export function App() {
       </Dialog>}
       <Routes>
         <Route path="/" element={<Navigate to="/projects" replace />} />
-        <Route path="/projects" element={<Projects projects={projects} activeId={activeId} preparations={preparations} onCreate={createProject} onOpen={openProject} onDelete={setDeleting} />} />
+        <Route path="/projects" element={<Projects onRename={renameProject} saves={saves} projects={projects} activeId={activeId} preparations={preparations} onCreate={createProject} onOpen={openProject} onDelete={setDeleting} />} />
         <Route path="/workspace" element={<Navigate to="/workspace/prepare" replace />} />
         {steps.map((step) => (
           <Route key={step.path} path={`/workspace/${step.path}`} element={
@@ -266,10 +277,91 @@ export function App() {
   )
 }
 
-function Projects({ projects, activeId, preparations, onCreate, onOpen, onDelete }: {
+function ProjectProgress({ progress, preparation }: {
+  progress: ReturnType<typeof projectProgress>
+  preparation?: Preparation
+}) {
+  const { mediaId, segmented, included, transcription, review } = progress
+  const local = preparation?.media?.id === mediaId
+  const [check, setCheck] = useState<{ id: string; prepared?: boolean }>()
+  useEffect(() => {
+    if (!mediaId || local) return
+    let cancelled = false
+    void hasSpeech(mediaId).then(prepared => {
+      if (!cancelled) setCheck({ id: mediaId, prepared })
+    }).catch(() => {
+      if (!cancelled) setCheck({ id: mediaId })
+    })
+    return () => { cancelled = true }
+  }, [mediaId, local])
+
+  if (!mediaId) return preparation?.pending ? 'Preparing media' : 'Not started'
+  if (!local && check?.id !== mediaId) return 'Checking audio?'
+  const prepared = local ? preparation?.conversion?.output === 'speech' : check?.prepared
+  if (prepared === undefined) return 'Audio status unavailable'
+  if (!prepared) return 'Media preparation needed'
+  if (!included) return 'No included segments'
+
+  return <div className="table-progress">
+    <div>{segmented ? `${included} included ${included === 1 ? 'segment' : 'segments'}` : 'Media prepared'}</div>
+    <div>Transcribed {transcription}%</div>
+    <Progress value={transcription} label="Transcription progress" />
+    <div>Reviewed {review}%</div>
+    <Progress value={review} label="Human review progress" />
+  </div>
+}
+
+function ProjectName({ project, onRename }: {
+  project: Project
+  onRename: (id: string, title: string) => Promise<void>
+}) {
+  const [draft, setDraft] = useState<string>()
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+
+  function close() {
+    setDraft(undefined)
+    setError('')
+  }
+
+  if (draft === undefined) return <div className="flex items-center gap-2">
+    <span dir="auto">{project.title}</span>
+    <button type="button" className="cursor-pointer rounded p-1 text-studio-muted hover:bg-studio-canvas"
+      title="Rename project" aria-label={`Rename ${project.title}`} onClick={() => setDraft(project.title)}>
+      <Pencil size={15} />
+    </button>
+  </div>
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const title = draft?.trim()
+    if (!title || saving) return
+    if (title === project.title) return close()
+    setSaving(true)
+    try {
+      await onRename(project.id, title)
+      close()
+    } catch {
+      setError('Could not load the project. Try again.')
+    } finally { setSaving(false) }
+  }
+
+  return <form onSubmit={submit} className="flex flex-wrap gap-2"
+    onKeyDown={event => { if (event.key === 'Escape' && !saving) close() }}>
+    <Input autoFocus required maxLength={100} aria-label="Project name" dir="auto" value={draft}
+      disabled={saving} onFocus={event => event.target.select()} onChange={event => setDraft(event.target.value)} />
+    <Button primary type="submit" disabled={saving || !draft.trim()}>Save</Button>
+    <Button disabled={saving} onClick={close}>Cancel</Button>
+    {error && <span role="alert" className="prepare-error">{error}</span>}
+  </form>
+}
+
+function Projects({ onRename, saves, projects, activeId, preparations, onCreate, onOpen, onDelete }: {
+  saves: ReturnType<typeof createSaveQueue>
   projects: Project[]
   activeId?: string
   preparations: Record<string, Preparation>
+  onRename: (id: string, title: string) => Promise<void>
   onCreate: (title: string) => void
   onOpen: (project: Project) => void
   onDelete: (project: Project) => void
@@ -310,12 +402,19 @@ function Projects({ projects, activeId, preparations, onCreate, onOpen, onDelete
           <tbody>
             {filtered.map((project) => (
               <tr key={project.id}>
-                <th scope="row" className="project-name" dir="auto">{project.title}</th>
+                <th scope="row" className="project-name">
+                  <ProjectName project={project} onRename={onRename} />
+                  {saves.get(project.id)?.state === 'Save failed' && <div role="alert" className="prepare-error">
+                    {saves.get(project.id)?.error}
+                    {!saves.get(project.id)?.conflict && <Button onClick={() => saves.retry(project.id)}>Retry</Button>}
+                  </div>}
+                </th>
                 <td>{preparations[project.id]?.media ? formatDuration(preparations[project.id].media!.duration_seconds) : '—'}</td>
-                <td><div className="table-progress">Not started <Progress value={0} label="Review progress" /></div></td>
+                <td><ProjectProgress progress={saves.progress(project.id) ?? project.progress}
+                  preparation={preparations[project.id]} /></td>
                 <td>{project.createdAt.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}</td>
                 <td><div className="flex justify-end gap-2">
-                  <Button onClick={() => onOpen(project)}>{activeId === project.id ? 'Resume' : 'Open'}<ArrowRight size={14} /></Button>
+                  <Button disabled={saves.get(project.id)?.state === 'Saving' && !preparations[project.id]} onClick={() => onOpen(project)}>{activeId === project.id ? 'Resume' : 'Open'}<ArrowRight size={14} /></Button>
                   <Button aria-label={`Delete ${project.title}`} onClick={() => onDelete(project)}>Delete</Button>
                 </div></td>
               </tr>

@@ -201,6 +201,16 @@ class ProjectTests(unittest.TestCase):
             for word in ("Author", "pending", "00:00:01.000"):
                 self.assertEqual(word in text, revision > 1)
 
+        options.update(format="pdf", pdf_font_size=14, pdf_line_spacing=1.75)
+        saved = self.client.put(url, json={**payload, "revision": 4})
+        self.assertEqual(saved.status_code, 200, saved.text)
+        self.assertEqual(self.client.get(url).json()["document"], options)
+        pdf = self.client.get(url + "/export?revision=5")
+        self.assertEqual(pdf.headers["content-type"], "application/pdf")
+        self.assertTrue(pdf.content.startswith(b"%PDF-"))
+        self.assertIn(b"/FontFile2", pdf.content)
+        self.assertIn(b"/ToUnicode", pdf.content)
+
     def test_legacy_transcript_review_persists_across_restart(self):
         project = self.create()
         media = str(uuid4())

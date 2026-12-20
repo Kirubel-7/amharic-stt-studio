@@ -7,7 +7,7 @@ export type StoredSegment = Omit<SavedReview, 'transcript'> & {
   id: string; start_ms: number; end_ms: number; included: boolean; provider: Provider | null
   transcript: Transcript | null; alternatives?: ReviewEntry['alternatives']
 }
-export type DocumentSettings = { title: string; author: string; inclusion: 'reviewed' | 'all'; timestamps: boolean; format: 'txt' | 'md' | 'docx' }
+export type DocumentSettings = { title: string; author: string; inclusion: 'reviewed' | 'all'; timestamps: boolean; format: 'txt' | 'md' | 'docx' | 'pdf'; pdf_font_size?: number; pdf_line_spacing?: number }
 export type ProjectRecord = { id: string; title: string; created_at: string; updated_at: string; revision: number; media_id: string | null; default_provider: Provider; segments: StoredSegment[]; document?: DocumentSettings }
 export type ProjectContent = Pick<ProjectRecord, 'title' | 'media_id' | 'default_provider' | 'segments' | 'document'>
 export type SaveState = 'Saving' | 'Saved' | 'Save failed'
@@ -54,8 +54,27 @@ export async function hasSpeech(id: string) {
   return true
 }
 
+export function projectProgress(project: ProjectContent) {
+  const included = project.segments.filter(segment => segment.included)
+  // Only the selected provider occupies transcript. Alternatives are inactive.
+  const transcribed = included.filter(segment => segment.transcript)
+  const reviewed = transcribed.filter(segment => segment.review_state === 'reviewed')
+  function percent(count: number) {
+    if (!count) return 0
+    if (count === included.length) return 100
+    return Math.min(99, Math.max(1, Math.round(count * 100 / included.length)))
+  }
+  return {
+    mediaId: project.media_id,
+    segmented: project.segments.length > 1,
+    included: included.length,
+    transcription: percent(transcribed.length),
+    review: percent(reviewed.length),
+  }
+}
+
 export function createSaveQueue(send: (id: string, revision: number, content: ProjectContent) => Promise<ProjectRecord>) {
-  type Item = { revision: number; desired: ProjectContent; saved: string; running: boolean; failed: boolean; conflict: boolean; state: SaveState; error?: string }
+  type Item = { progress: ReturnType<typeof projectProgress>; revision: number; desired: ProjectContent; saved: string; running: boolean; failed: boolean; conflict: boolean; state: SaveState; error?: string }
   const items = new Map<string, Item>()
   const listeners = new Set<() => void>()
   const notify = () => listeners.forEach((listener) => listener())
@@ -70,6 +89,7 @@ export function createSaveQueue(send: (id: string, revision: number, content: Pr
       const result = await send(id, item.revision, content)
       if (items.get(id) !== item) return
       item.revision = result.revision
+      item.progress = projectProgress(result)
       item.saved = sent
       item.running = false
       if (JSON.stringify(item.desired) === item.saved) item.state = 'Saved'
@@ -87,7 +107,7 @@ export function createSaveQueue(send: (id: string, revision: number, content: Pr
     remove(id: string) { items.delete(id); notify() },
     initialize(record: ProjectRecord) {
       const content = { title: record.title, media_id: record.media_id, default_provider: record.default_provider, segments: record.segments, document: record.document }
-      items.set(record.id, { revision: record.revision, desired: content, saved: JSON.stringify(content), running: false, failed: false, conflict: false, state: 'Saved' })
+      items.set(record.id, { progress: projectProgress(record), revision: record.revision, desired: content, saved: JSON.stringify(content), running: false, failed: false, conflict: false, state: 'Saved' })
       notify()
     },
     update(id: string, content: ProjectContent) {
@@ -102,6 +122,7 @@ export function createSaveQueue(send: (id: string, revision: number, content: Pr
       if (item && !item.conflict) { item.failed = false; item.error = undefined; void flush(id, item) }
     },
     get(id: string) { const item = items.get(id); return item && { state: item.state, error: item.error, conflict: item.conflict } },
+    progress(id: string) { return items.get(id)?.progress },
     content(id: string) { return items.get(id)?.desired },
     exportRevision(id: string) {
       const item = items.get(id)
